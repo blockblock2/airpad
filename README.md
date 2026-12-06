@@ -21,9 +21,10 @@ Then press ⌘ Space and type **AirPad**. It lives in the menu bar (top right of
 ### The first time
 
 1. macOS asks to use the **camera** → click **OK**.
-2. AirPad shows an orange banner: click **Open Accessibility settings** and turn on **AirPad**. (macOS won't let any app move the mouse without this.) The banner goes away by itself.
+2. In **System Settings → Privacy & Security**, turn on **AirPad** under **System & App Protection Override** (macOS 27.3 and newer) and under **Accessibility**. If AirPad isn't in a list, click **+**, press **Command + Shift + G**, paste `~/.airpad/AirPad.app`, and click **Open**. Then quit AirPad from the menu bar and open it again.
+3. **Calibrate & test** starts by itself the first time. It checks that AirPad can really move your mouse, learns how still your hand is and how big your taps are, then lets you try clicking safely.
 
-If you update AirPad and the mouse stops moving, turn AirPad off and on again in that same Accessibility list.
+AirPad checks for real that it can move the mouse. If it can't, an orange banner says so. After an update, turn AirPad off and on again in those lists.
 
 ## Tips
 

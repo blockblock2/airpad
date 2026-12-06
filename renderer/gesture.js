@@ -34,7 +34,7 @@
   var AFTER_CLICK_MS = 120;  // keep the cursor still for a moment after a click
 
   function createGesture(options) {
-    var opts = { speed: 5, tapSensitivity: 5 };
+    var opts = { speed: 5, tapSensitivity: 5, tapThreshold: 0 };
     var g = {};
     var fx, fy, prev, size, base, remX, remY;
     var state, pressStart, lastLow, lastClick, clickCount, freezeUntil;
@@ -48,8 +48,9 @@
 
     g.set = function (o) { for (var k in o) if (o[k] !== undefined) opts[k] = Number(o[k]); };
     g.set(options || {});
+    // tapThreshold comes from calibration; otherwise the Tap sensitivity slider decides.
     g.thresholds = function () {
-      var on = Math.max(0.12, 0.45 - 0.03 * opts.tapSensitivity);
+      var on = opts.tapThreshold > 0 ? opts.tapThreshold : Math.max(0.12, 0.45 - 0.03 * opts.tapSensitivity);
       return { on: on, off: on * 0.5 };
     };
     g.state = function () { return state; };
@@ -79,6 +80,7 @@
       var dev = Math.hypot(o[0] - base[0], o[1] - base[1], o[2] - base[2]);
       var th = g.thresholds();
       out.meter = dev / th.on;
+      out.dev = dev;
 
       if (state === "idle") {
         if (dev < th.off) {

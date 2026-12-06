@@ -4,6 +4,7 @@
 //   m DX DY   move the cursor by DX, DY pixels (drags if the button is down)
 //   c N       click (N = 1 single, 2 double, 3 triple)
 //   d / u     press / let go of the left button (for dragging)
+//   p         print where the cursor is ("pos X Y"), used by AirPad's mouse check
 // macOS only lets this work after you allow AirPad in
 // System Settings → Privacy & Security → Accessibility.
 ObjC.import("Cocoa");
@@ -37,6 +38,11 @@ function post(type, pt, clicks) {
   $.CGEventPost(HID_TAP, e);
 }
 
+var stdout = $.NSFileHandle.fileHandleWithStandardOutput;
+function say(text) {
+  stdout.writeData($(text + "\n").dataUsingEncoding($.NSUTF8StringEncoding));
+}
+
 function handle(line) {
   var a = line.trim().split(/\s+/), cmd = a[0];
   if (!cmd) return;
@@ -55,10 +61,13 @@ function handle(line) {
     if (!buttonDown) { post(DOWN, p, 1); buttonDown = true; }
   } else if (cmd === "u") {
     if (buttonDown) { post(UP, p, 1); buttonDown = false; }
+  } else if (cmd === "p") {
+    say("pos " + Math.round(p.x) + " " + Math.round(p.y));
   }
 }
 
 function run() {
+  say("ready");
   var input = $.NSFileHandle.fileHandleWithStandardInput, buf = "";
   while (true) {
     var data = input.availableData;           // waits for the next commands
@@ -67,7 +76,7 @@ function run() {
     var lines = buf.split("\n");
     buf = lines.pop();
     for (var i = 0; i < lines.length; i++) {
-      try { handle(lines[i]); } catch (e) {}
+      try { handle(lines[i]); } catch (e) { say("error " + e); }
     }
   }
   if (buttonDown) { try { post(UP, where(), 1); } catch (e) {} }

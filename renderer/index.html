@@ -13,7 +13,7 @@
   html, body { margin: 0; height: 100%; background: var(--bg); color: var(--text);
     font: 13px/1.4 -apple-system, BlinkMacSystemFont, "SF Pro Text", "Helvetica Neue", sans-serif;
     -webkit-user-select: none; user-select: none; }
-  body { display: flex; flex-direction: column; padding: 12px; gap: 10px; }
+  body { display: flex; flex-direction: column; padding: 12px; gap: 10px; overflow-y: auto; }
 
   header { display: flex; align-items: center; gap: 8px; }
   h1 { font-size: 15px; margin: 0; letter-spacing: .2px; flex: 1; }
@@ -23,7 +23,7 @@
   .pill.go { background: rgba(70,211,154,.15); color: var(--go); }
   .pill.warn { background: rgba(255,138,91,.15); color: var(--warn); }
 
-  .stage { position: relative; border-radius: 12px; overflow: hidden; background: #0b0c10;
+  .stage { flex-shrink: 0; position: relative; border-radius: 12px; overflow: hidden; background: #0b0c10;
     aspect-ratio: 4 / 3; border: 1px solid var(--line); }
   video, canvas { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; transform: scaleX(-1); }
   video { opacity: .55; }
@@ -39,7 +39,7 @@
   .meter-row .meter { flex: 1; }
 
   .card { background: var(--panel); border: 1px solid var(--line); border-radius: 12px; padding: 10px 12px; display: grid; gap: 8px; }
-  label.row { display: grid; grid-template-columns: 92px 1fr 18px; align-items: center; gap: 8px; color: var(--dim); }
+  label.row { display: grid; grid-template-columns: 92px 1fr 22px; align-items: center; gap: 8px; color: var(--dim); }
   label.row output { color: var(--text); text-align: right; font-variant-numeric: tabular-nums; }
   input[type=range] { width: 100%; accent-color: var(--accent); }
   label.check { display: flex; align-items: center; gap: 8px; color: var(--dim); }
@@ -51,7 +51,39 @@
   .banner { display: none; background: rgba(255,138,91,.12); border: 1px solid rgba(255,138,91,.35);
     color: #ffc7ae; border-radius: 12px; padding: 10px 12px; gap: 8px; }
   .banner.show { display: grid; }
-  .banner button { background: var(--warn); color: #2a0f00; justify-self: start; padding: 6px 10px; }
+  .banner button:not(.ghost) { background: var(--warn); color: #2a0f00; }
+  .btns { display: flex; gap: 8px; flex-wrap: wrap; }
+  .btns.main button { flex: 1; }
+  button.ghost { background: var(--line); color: var(--text); }
+  button:disabled { opacity: .6; cursor: default; }
+  .small { font-size: 11px; color: var(--dim); }
+  .banner .small { color: #ffc7ae; opacity: .8; }
+  .banner .small:empty { display: none; }
+  .banner .btns button { padding: 6px 10px; }
+
+  /* calibrate & test */
+  .calib { display: none; }
+  body.calibrating .calib { display: grid; }
+  body.calibrating .card:not(.calib), body.calibrating .btns.main, body.calibrating .hint, body.calibrating .banner { display: none; }
+  .calib h2 { font-size: 13px; margin: 0 0 4px; }
+  .calib p { margin: 0 0 6px; color: #c5c9d6; }
+  .calib .btns { justify-content: flex-end; }
+  .calib .btns button { padding: 7px 12px; }
+  .calib .btns button:not(.ghost) { background: var(--accent); color: #1b1600; }
+  .ok { color: var(--go); } .bad { color: var(--warn); }
+  .warnText { color: #ffc7ae !important; }
+  .prog { height: 6px; background: var(--line); border-radius: 99px; overflow: hidden; margin-top: 4px; }
+  .prog i { display: block; height: 100%; width: 0; background: var(--accent); transition: width .1s; }
+  .dots { display: flex; gap: 8px; margin-top: 4px; }
+  .dots span { width: 16px; height: 16px; border-radius: 50%; border: 2px solid var(--line); }
+  .dots span.on { background: var(--accent); border-color: var(--accent); }
+  .tries { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; margin: 4px 0; }
+  .tries div { background: var(--bg); border-radius: 9px; padding: 6px 8px; color: var(--dim); font-size: 11px; }
+  .tries b { display: block; font-size: 18px; color: var(--text); }
+  .flash { height: 20px; text-align: center; font-weight: 700; color: var(--accent); opacity: 0; }
+  .flash.pop { animation: pop .9s ease-out; }
+  @keyframes pop { 0% { opacity: 1; transform: scale(1.25); } 70% { opacity: 1; transform: scale(1); } 100% { opacity: 0; } }
+
   .hint { color: var(--dim); font-size: 11px; text-align: center; }
   kbd { font: inherit; background: var(--line); border-radius: 4px; padding: 0 4px; color: var(--text); }
 </style>
@@ -63,8 +95,9 @@
   </header>
 
   <div class="banner" id="access">
-    <div><b>One more step:</b> macOS needs to let AirPad move your mouse. Turn on <b>AirPad</b> in Accessibility, then come back here.</div>
-    <button id="grant">Open Accessibility settings</button>
+    <div><b>AirPad can't move your mouse yet.</b> In <b>System Settings → Privacy &amp; Security</b>, turn on <b>AirPad</b> under <b>System &amp; App Protection Override</b> and under <b>Accessibility</b>. Then quit AirPad from the menu bar and open it again.</div>
+    <div class="small" id="accessWhy"></div>
+    <div class="btns"><button id="grant">Open Privacy &amp; Security</button><button id="recheck" class="ghost">Check again</button></div>
   </div>
 
   <div class="stage" id="stage">
@@ -83,7 +116,12 @@
     <label class="check"><input type="checkbox" id="ontop"> Keep this window on top</label>
   </div>
 
-  <button id="toggle">Turn off</button>
+  <div class="card calib" id="calib">
+    <div id="calibBody"></div>
+    <div class="btns" id="calibButtons"></div>
+  </div>
+
+  <div class="btns main"><button id="toggle">Turn off</button><button id="calibrate" class="ghost">Calibrate &amp; test</button></div>
   <div class="hint">Move your hand to move · Tap your pointer finger to click<br>Tap twice = double-click · Tap &amp; hold = drag · <kbd>⌃⌥A</kbd> on/off</div>
 
   <script src="gesture.js"></script>

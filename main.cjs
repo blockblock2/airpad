@@ -29,13 +29,52 @@ let win = null, helper = null, quitting = false, tray = null;
 let ui = { enabled: true, status: "Starting…", onTop: true };
 
 // ---------- mouse helper ----------
+let helperError = "", posWaiters = [];
 function startHelper() {
   if (!isMac || quitting) return;
-  helper = spawn("/usr/bin/osascript", ["-l", "JavaScript", path.join(__dirname, "mouse.js")], { stdio: ["pipe", "ignore", "pipe"] });
+  helper = spawn("/usr/bin/osascript", ["-l", "JavaScript", path.join(__dirname, "mouse.js")], { stdio: ["pipe", "pipe", "pipe"] });
   helper.stdin.on("error", () => {});
-  helper.stderr.on("data", (d) => console.error("[mouse]", String(d).trim()));
-  helper.on("exit", () => { helper = null; if (!quitting) setTimeout(startHelper, 1000); });
+  let buf = "";
+  helper.stdout.on("data", (d) => {
+    buf += d; const lines = buf.split("\n"); buf = lines.pop();
+    for (const line of lines) {
+      if (line.startsWith("pos ")) { const [x, y] = line.slice(4).split(" ").map(Number); const w = posWaiters.shift(); if (w) w({ x, y }); }
+      else if (line.startsWith("error ")) helperError = line.slice(6);
+    }
+  });
+  helper.stderr.on("data", (d) => { helperError = String(d).trim(); console.error("[mouse]", helperError); });
+  helper.on("exit", () => {
+    helper = null; posWaiters.splice(0).forEach((w) => w(null));
+    if (!quitting) setTimeout(startHelper, 1000);
+  });
 }
+function cursor() {
+  return new Promise((resolve) => {
+    if (!helper) return resolve(null);
+    posWaiters.push(resolve); send("p");
+    setTimeout(() => { const i = posWaiters.indexOf(resolve); if (i >= 0) { posWaiters.splice(i, 1); resolve(null); } }, 1500);
+  });
+}
+const wait = (ms) => new Promise((r) => setTimeout(r, ms));
+// Really tries to move the mouse a little and checks that it moved.
+async function mouseCheck() {
+  if (!isMac) return { ok: false, reason: "AirPad only works on a Mac." };
+  if (!helper) { startHelper(); await wait(800); }
+  const a = await cursor();
+  if (!a) return { ok: false, reason: "AirPad's mouse helper didn't answer. " + helperError };
+  send("m 40 0"); await wait(150);
+  const b = await cursor();
+  send("m -40 0");
+  if (!b) return { ok: false, reason: "AirPad's mouse helper stopped. " + helperError };
+  const moved = Math.abs(b.x - a.x) >= 5;
+  // At a screen edge the cursor can't go right; try left instead.
+  if (!moved) {
+    send("m -40 0"); await wait(150); const c = await cursor(); send("m 40 0");
+    if (c && Math.abs(c.x - a.x) >= 5) return { ok: true };
+  }
+  return moved ? { ok: true } : { ok: false, reason: "macOS blocked AirPad from moving the mouse." + (helperError ? " (" + helperError + ")" : "") };
+}
+
 function send(line) {
   if (helper && helper.stdin.writable) helper.stdin.write(line + "\n");
 }
@@ -61,7 +100,7 @@ function modelFile() {
 
 function createWindow() {
   win = new BrowserWindow({
-    width: 340, height: 470, minWidth: 300, minHeight: 400,
+    width: 340, height: 520, minWidth: 300, minHeight: 440,
     title: "AirPad", alwaysOnTop: true, resizable: true, fullscreenable: false,
     backgroundColor: "#14161c",
     webPreferences: {
@@ -129,6 +168,7 @@ ipcMain.on("move", (e, dx, dy) => send(`m ${dx | 0} ${dy | 0}`));
 ipcMain.on("click", (e, n) => send(`c ${Math.max(1, Math.min(3, n | 0))}`));
 ipcMain.on("down", () => send("d"));
 ipcMain.on("up", () => send("u"));
+ipcMain.handle("mouse-check", () => mouseCheck());
 ipcMain.handle("status", () => ({
   mac: isMac,
   accessibility: isMac ? systemPreferences.isTrustedAccessibilityClient(false) : false,
@@ -136,7 +176,7 @@ ipcMain.handle("status", () => ({
 ipcMain.handle("ask-access", () => {
   if (!isMac) return false;
   const ok = systemPreferences.isTrustedAccessibilityClient(true); // shows the macOS prompt
-  if (!ok) shell.openExternal("x-apple.systempreferences:com.apple.preference.security?Privacy_Accessibility");
+  if (!ok) shell.openExternal("x-apple.systempreferences:com.apple.preference.security");
   return ok;
 });
 ipcMain.on("on-top", (e, on) => { ui.onTop = !!on; if (win) win.setAlwaysOnTop(ui.onTop); updateTray(); });
