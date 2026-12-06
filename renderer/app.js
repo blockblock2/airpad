@@ -10,8 +10,10 @@ const bridge = window.airpad || { // lets the page open in a normal browser for 
 
 // ---------- settings (remembered between launches) ----------
 const saved = (() => { try { return JSON.parse(localStorage.getItem("airpad") || "{}"); } catch { return {}; } })();
-const settings = { speed: 5, tapSensitivity: 5, tapThreshold: 0, onTop: true, ...saved };
+const settings = { speed: 5, tapSensitivity: 5, tapThreshold: 0, clickMode: "tap", onTop: true, ...saved };
 const save = () => { try { localStorage.setItem("airpad", JSON.stringify(settings)); } catch {} };
+// v2 measures taps by 3D finger bend, so old calibrations don't fit: calibrate again.
+if (settings.calibVersion !== 2) { settings.calibVersion = 2; settings.tapThreshold = 0; settings.offeredCalib = false; save(); }
 
 const gesture = window.AirPadGesture.createGesture(settings);
 let enabled = true, handSeen = false, mouseOk = null, mouseReason = "";
@@ -31,6 +33,16 @@ $("tap").addEventListener("input", () => {
   settings.tapSensitivity = Number($("tap").value); settings.tapThreshold = 0; // by hand replaces calibration
   gesture.set({ tapSensitivity: settings.tapSensitivity, tapThreshold: 0 }); save(); showTapSetting();
 });
+function showClickMode() {
+  for (const b of document.querySelectorAll("#clickMode button")) b.classList.toggle("on", b.dataset.mode === settings.clickMode);
+  $("tapRow").style.display = settings.clickMode === "tap" ? "" : "none";
+  $("meterLabel").textContent = settings.clickMode === "tap" ? "Tap" : "Pinch";
+  $("hintClick").textContent = settings.clickMode === "tap" ? "Tap your pointer finger to click" : "Pinch thumb and pointer to click";
+}
+for (const b of document.querySelectorAll("#clickMode button")) b.addEventListener("click", () => {
+  settings.clickMode = b.dataset.mode; gesture.set({ clickMode: settings.clickMode }); save(); showClickMode();
+});
+showClickMode();
 $("ontop").checked = settings.onTop;
 bridge.setOnTop(settings.onTop);
 $("ontop").addEventListener("change", () => { settings.onTop = $("ontop").checked; bridge.setOnTop(settings.onTop); save(); });
@@ -121,7 +133,7 @@ function startCalib() {
       : `<h2>1 · Mouse check <span class="bad">✗</span></h2><p>${r.reason || "macOS blocked AirPad."}</p>
          <p>In <b>System Settings → Privacy &amp; Security</b>, turn on <b>AirPad</b> under <b>System &amp; App Protection Override</b>, and also under <b>Accessibility</b>. Then quit AirPad from the menu bar and open it again.</p>
          <p class="small">You can still calibrate your taps now.</p>`,
-      [["Cancel", endCalib, "ghost"], ...(r.ok ? [] : [["Check again", startCalib, "ghost"]]), ["Next", restStep]]);
+      [["Cancel", endCalib, "ghost"], ...(r.ok ? [] : [["Check again", startCalib, "ghost"]]), ["Next", settings.clickMode === "pinch" ? tryStep : restStep]]);
   });
 }
 
@@ -140,21 +152,26 @@ function tapStep() {
 function finishTaps() {
   const { noise, peaks } = calib;
   if (peaks.length < 3) {
-    calibView(`<h2>3 · Tap 5 times <span class="bad">✗</span></h2><p>AirPad only saw ${peaks.length} tap${peaks.length === 1 ? "" : "s"}. Try moving your hand a little closer to the camera, keep your palm steady, and make each tap a clear flick of the finger.</p>`,
-      [["Cancel", endCalib, "ghost"], ["Try again", restStep]]);
+    calibView(`<h2>3 · Tap 5 times <span class="bad">✗</span></h2><p>AirPad only saw ${peaks.length} tap${peaks.length === 1 ? "" : "s"}. Try moving your hand a little closer to the camera, keep your palm steady, and make each tap a clear flick of the finger. If taps keep getting missed, <b>Pinch</b> (thumb to pointer) is easier for the camera to see.</p>`,
+      [["Cancel", endCalib, "ghost"], ["Use Pinch", () => { settings.clickMode = "pinch"; gesture.set({ clickMode: "pinch" }); save(); showClickMode(); tryStep(); }, "ghost"], ["Try again", restStep]]);
     return;
   }
   const typical = median(peaks);
   const on = Math.min(0.9, Math.max(noise * 2.2, typical * 0.55, 0.06));
   const shaky = on > typical * 0.85;
   settings.tapThreshold = Number(on.toFixed(3)); save(); gesture.set({ tapThreshold: settings.tapThreshold }); showTapSetting();
+  tryStep(shaky);
+}
+
+function tryStep(shaky) {
+  const pinch = settings.clickMode === "pinch";
   gesture.lost(); // start the test fresh
   calib = { step: "try", clicks: 0, moved: 0, last: "" };
-  calibView(`<h2>4 · Try it</h2>${shaky ? `<p class="warnText">Your hand shook almost as much as you tapped, so clicks may be unreliable. Try resting your elbow, or tap a bit bigger.</p>` : ""}
-    <p>Move your hand to move the cursor, and tap to click. Clicks are only shown here, not clicked for real.</p>
+  calibView(`<h2>${pinch ? "2" : "4"} · Try it</h2>${shaky === true ? `<p class="warnText">Your hand shook almost as much as you tapped, so clicks may be unreliable. Try resting your elbow, or tap a bit bigger.</p>` : ""}
+    <p>Move your hand to move the cursor, and ${pinch ? "pinch your thumb and pointer together" : "tap"} to click. Clicks are only shown here, not clicked for real.</p>
     <div class="tries"><div><b id="tryMoved">—</b>Cursor moved</div><div><b id="tryClicks">0</b>Clicks seen</div></div>
     <div id="tryFlash" class="flash"></div>`,
-    [["Calibrate again", restStep, "ghost"], ["Done", endCalib]]);
+    [[pinch ? "Check mouse again" : "Calibrate again", pinch ? startCalib : restStep, "ghost"], ["Done", endCalib]]);
 }
 
 function endCalib() {
@@ -166,10 +183,10 @@ function endCalib() {
 $("calibrate").addEventListener("click", startCalib);
 
 // Called for every camera frame while calibrating. Returns true if the frame was used here.
-function calibFrame(lm, now, aspect) {
+function calibFrame(lm, now, aspect, world) {
   if (!calib || calib.step === "mouse") return !!calib;
   if (!lm) { gesture.lost(); if (calib.step === "rest") calib.last = 0; return true; }
-  const r = gesture.update(lm, now, aspect);
+  const r = gesture.update(lm, now, aspect, world);
 
   if (calib.step === "rest") {
     if (calib.last) calib.ms += now - calib.last;
@@ -265,13 +282,14 @@ async function start() {
       const now = performance.now();
       const res = tracker.detectForVideo(video, now);
       const lm = res.landmarks && res.landmarks[0];
+      const world = res.worldLandmarks && res.worldLandmarks[0];
       const was = handSeen;
       handSeen = !!lm;
       const aspect = (video.videoWidth || 640) / (video.videoHeight || 480);
       if (calib) {
-        calibFrame(lm, now, aspect);
+        calibFrame(lm, now, aspect, world);
       } else if (lm && enabled) {
-        const r = gesture.update(lm, now, aspect);
+        const r = gesture.update(lm, now, aspect, world);
         if (r.dx || r.dy) bridge.move(r.dx, r.dy); // always send: the mouse check tells you if macOS blocks it
         r.events.forEach(apply);
       } else if (was && !lm) {
@@ -291,10 +309,10 @@ async function start() {
 // The tap meter shows the latest finger movement against the click line, in every mode.
 let meterNow = 0;
 const realUpdate = gesture.update;
-gesture.update = (lm, t, a) => { const r = realUpdate(lm, t, a); meterNow = r.meter; return r; };
+gesture.update = (lm, t, a, w) => { const r = realUpdate(lm, t, a, w); meterNow = r.meter; return r; };
 
 checkMouse();
 start();
 
 // Browser preview only (not inside AirPad): lets automated tests feed fake hands.
-if (!window.airpad) window.__airpadTest = { frame: (lm, t) => { handSeen = !!lm; calibFrame(lm, t, 4 / 3); showStatus(); }, settings };
+if (!window.airpad) window.__airpadTest = { frame: (lm, t, w) => { handSeen = !!lm; calibFrame(lm, t, 4 / 3, w); showStatus(); }, settings };

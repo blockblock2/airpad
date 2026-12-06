@@ -10,7 +10,14 @@
 (function (root) {
   "use strict";
 
-  var WRIST = 0, INDEX_TIP = 8, INDEX_KNUCKLE = 5, MIDDLE_KNUCKLE = 9, PINKY_KNUCKLE = 17;
+  var WRIST = 0, THUMB_TIP = 4, INDEX_TIP = 8, INDEX_KNUCKLE = 5, MIDDLE_KNUCKLE = 9, PINKY_KNUCKLE = 17;
+  var DEG = 180 / Math.PI;
+  function sub(a, b) { return [a.x - b.x, a.y - b.y, (a.z || 0) - (b.z || 0)]; }
+  function len(v) { return Math.hypot(v[0], v[1], v[2]); }
+  function angle(u, v) {
+    var c = (u[0] * v[0] + u[1] * v[1] + u[2] * v[2]) / ((len(u) * len(v)) || 1);
+    return Math.acos(Math.max(-1, Math.min(1, c))) * DEG;
+  }
 
   // One Euro filter: smooths jitter when the hand is still, stays snappy when it moves.
   function OneEuro(minCutoff, beta) {
@@ -34,7 +41,7 @@
   var AFTER_CLICK_MS = 120;  // keep the cursor still for a moment after a click
 
   function createGesture(options) {
-    var opts = { speed: 5, tapSensitivity: 5, tapThreshold: 0 };
+    var opts = { speed: 5, tapSensitivity: 5, tapThreshold: 0, clickMode: "tap" };
     var g = {};
     var fx, fy, prev, size, base, remX, remY;
     var state, pressStart, lastLow, lastClick, clickCount, freezeUntil;
@@ -46,7 +53,9 @@
     }
     reset(); lastClick = -1e9; clickCount = 0;
 
-    g.set = function (o) { for (var k in o) if (o[k] !== undefined) opts[k] = Number(o[k]); };
+    g.set = function (o) {
+      for (var k in o) if (o[k] !== undefined) opts[k] = k === "clickMode" ? String(o[k]) : Number(o[k]);
+    };
     g.set(options || {});
     // tapThreshold comes from calibration; otherwise the Tap sensitivity slider decides.
     g.thresholds = function () {
@@ -64,7 +73,9 @@
 
     // lm: 21 points {x, y, z} (0..1, from the camera image, not mirrored)
     // t: time in ms; aspect: camera width / height
-    g.update = function (lm, t, aspect) {
+    // world: optional 21 points in meters (MediaPipe's 3D guess of your real hand),
+    //        which shows a finger bending toward the camera much better than the picture does
+    g.update = function (lm, t, aspect, world) {
       aspect = aspect || 16 / 9;
       var P = function (i) { return [lm[i].x * aspect, lm[i].y, (lm[i].z || 0) * aspect]; };
       var w = P(WRIST), a = P(INDEX_KNUCKLE), m = P(MIDDLE_KNUCKLE), p = P(PINKY_KNUCKLE), tip = P(INDEX_TIP);
@@ -74,21 +85,37 @@
 
       var out = { dx: 0, dy: 0, events: [], meter: 0, state: state };
 
-      // ---- tap detection: where is the fingertip compared to the palm? ----
-      var o = [0, 1, 2].map(function (k) { return (tip[k] - palm[k]) / size; });
-      if (base === null) { base = o.slice(); lastLow = t; }
-      var dev = Math.hypot(o[0] - base[0], o[1] - base[1], o[2] - base[2]);
-      var th = g.thresholds();
+      // ---- click detection ----
+      var pinch = opts.clickMode === "pinch", dev, th;
+      if (pinch) {
+        // thumb tip to pointer tip, compared to the size of the hand
+        var H = world || lm;
+        var r = len(sub(H[THUMB_TIP], H[INDEX_TIP])) / (len(sub(H[WRIST], H[MIDDLE_KNUCKLE])) || 1);
+        dev = (0.75 - r) / 0.45; // touching ≈ 1+, apart ≈ 0 or less
+        th = { on: 1, off: 0.5 };
+      } else {
+        var o;
+        if (world) {
+          // how bent the pointer finger is at the knuckle (degrees / 30)
+          o = [angle(sub(world[INDEX_KNUCKLE], world[WRIST]), sub(world[INDEX_TIP], world[INDEX_KNUCKLE])) / 30];
+        } else {
+          // where the fingertip is compared to the palm, in the picture
+          o = [0, 1, 2].map(function (k) { return (tip[k] - palm[k]) / size; });
+        }
+        if (base === null || base.length !== o.length) { base = o.slice(); lastLow = t; }
+        dev = Math.hypot.apply(null, o.map(function (v, k) { return v - base[k]; }));
+        th = g.thresholds();
+      }
       out.meter = dev / th.on;
       out.dev = dev;
 
       if (state === "idle") {
         if (dev < th.off) {
           lastLow = t;
-          for (var k = 0; k < 3; k++) base[k] += 0.08 * (o[k] - base[k]); // slowly learn your resting finger
+          if (!pinch) for (var k = 0; k < o.length; k++) base[k] += 0.08 * (o[k] - base[k]); // slowly learn your resting finger
         }
         if (dev > th.on) {
-          if (t - lastLow <= ONSET_MS) { state = "pressing"; pressStart = t; }
+          if (pinch || t - lastLow <= ONSET_MS) { state = "pressing"; pressStart = t; }
           else { base = o.slice(); lastLow = t; } // a slow change of pose, not a tap
         }
       } else if (state === "pressing") {

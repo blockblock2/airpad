@@ -103,3 +103,53 @@ test("lower tap sensitivity needs a harder tap", () => {
   assert.deepStrictEqual(run(createGesture({ tapSensitivity: 9 }), [...still(20), ...small]).events, ["click:1"]);
   assert.deepStrictEqual(run(createGesture({ tapSensitivity: 1 }), [...still(20), ...small]).events, []);
 });
+
+// ---- 3D hands (MediaPipe "world" points, in meters) ----
+// bend: how far the pointer finger bends at the knuckle (degrees, toward the camera)
+// pinchGap: distance between thumb and pointer tips (meters)
+function world(bend = 0, pinchGap = 0.07, noise = 0) {
+  const n = () => (Math.random() - 0.5) * noise;
+  const w = Array.from({ length: 21 }, () => ({ x: 0, y: 0, z: 0 }));
+  w[0] = { x: n(), y: 0.08 + n(), z: n() };   // wrist
+  w[5] = { x: -0.02 + n(), y: n(), z: n() };   // pointer knuckle
+  w[9] = { x: n(), y: n(), z: n() };           // middle knuckle
+  w[17] = { x: 0.04, y: 0.01, z: 0 };
+  const r = (bend * Math.PI) / 180;
+  w[8] = { x: -0.02 + n(), y: -0.08 * Math.cos(r) + n(), z: -0.08 * Math.sin(r) + n() };
+  w[4] = { x: w[8].x + pinchGap, y: w[8].y, z: w[8].z };
+  return w;
+}
+function run3d(g, frames) {
+  const events = []; let t = 0;
+  for (const [bend, gap, noise] of frames) { t += FRAME; events.push(...g.update(hand(0.5, 0.5), t, ASPECT, world(bend, gap, noise)).events); }
+  return events;
+}
+const rest3d = (n, noise = 0.001) => Array(n).fill([0, 0.07, noise]);
+
+test("3D: a quick bend of the pointer finger toward the camera clicks", () => {
+  const ev = run3d(createGesture(), [...rest3d(20), [20, 0.07, 0], [35, 0.07, 0], [30, 0.07, 0], [5, 0.07, 0], ...rest3d(10)]);
+  assert.deepStrictEqual(ev, ["click:1"]);
+});
+
+test("3D: normal hand shake doesn't click", () => {
+  const ev = run3d(createGesture(), rest3d(200, 0.004));
+  assert.deepStrictEqual(ev, []);
+});
+
+test("3D: holding the bend drags", () => {
+  const ev = run3d(createGesture(), [...rest3d(20), ...Array(25).fill([35, 0.07, 0]), ...rest3d(5)]);
+  assert.deepStrictEqual(ev, ["down", "up"]);
+});
+
+test("pinch mode: a quick pinch clicks, a slow pinch still clicks, holding drags", () => {
+  const g = () => createGesture({ clickMode: "pinch" });
+  assert.deepStrictEqual(run3d(g(), [...rest3d(10), [0, 0.005, 0], [0, 0.005, 0], ...rest3d(10)]), ["click:1"]);
+  const slow = Array.from({ length: 8 }, (_, i) => [0, 0.07 - i * 0.0085, 0]);
+  assert.deepStrictEqual(run3d(g(), [...rest3d(10), ...slow, [0, 0.07, 0], ...rest3d(5)]), ["click:1"]);
+  assert.deepStrictEqual(run3d(g(), [...rest3d(10), ...Array(25).fill([0, 0.005, 0]), ...rest3d(5)]), ["down", "up"]);
+});
+
+test("pinch mode: bending the pointer finger alone doesn't click", () => {
+  const ev = run3d(createGesture({ clickMode: "pinch" }), [...rest3d(10), [35, 0.07, 0], [35, 0.07, 0], ...rest3d(10)]);
+  assert.deepStrictEqual(ev, []);
+});

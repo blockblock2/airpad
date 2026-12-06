@@ -3,7 +3,8 @@
 Turn the air in front of your Mac's camera into a trackpad.
 
 - **Move your hand** → the mouse moves (like your finger on a trackpad)
-- **Tap your pointer finger** → click
+- **Tap your pointer finger** (bend it down toward the screen and back) → click
+- Or switch **Click with** to **Pinch**: touch thumb and pointer together → click (easiest for the camera to see)
 - **Tap twice quickly** → double-click
 - **Tap and hold, then move** → drag (straighten your finger to drop)
 - **Take your hand away** → like lifting off a trackpad; put it back anywhere and the cursor doesn't jump
