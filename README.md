@@ -8,6 +8,7 @@ Turn the air in front of your Mac's camera into a trackpad.
 - **Tap and hold, then move** → drag (straighten your finger to drop)
 - **Take your hand away** → like lifting off a trackpad; put it back anywhere and the cursor doesn't jump
 - **⌃⌥A** (Control-Option-A) turns AirPad on and off from anywhere
+- **Menu bar icon** (top right): filled = on, outline = off. Click it to turn AirPad on/off, show or hide the camera window, or quit. Closing the camera window keeps AirPad running up there.
 
 ## Install
 
@@ -15,7 +16,7 @@ Turn the air in front of your Mac's camera into a trackpad.
 bananapeel install blockblock2/airpad
 ```
 
-Then press ⌘ Space and type **AirPad**. The first launch takes about a minute (it installs Electron and downloads the 8 MB hand-tracking model once).
+Then press ⌘ Space and type **AirPad**. It lives in the menu bar (top right of your screen), not the Dock. The first launch takes about a minute (it installs Electron and downloads the 8 MB hand-tracking model once).
 
 ### The first time
 

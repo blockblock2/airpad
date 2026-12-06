@@ -3,7 +3,7 @@ import { FilesetResolver, HandLandmarker } from "../node_modules/@mediapipe/task
 
 const $ = (id) => document.getElementById(id);
 const bridge = window.airpad || { // lets the page open in a normal browser for testing
-  move() {}, click() {}, down() {}, up() {}, setOnTop() {}, onToggle() {},
+  move() {}, click() {}, down() {}, up() {}, setOnTop() {}, onToggle() {}, onOnTop() {}, state() {},
   status: async () => ({ mac: false, accessibility: true }), askAccess: async () => true,
 };
 
@@ -27,6 +27,7 @@ bindSlider("tap", "tapOut", "tapSensitivity");
 $("ontop").checked = settings.onTop;
 bridge.setOnTop(settings.onTop);
 $("ontop").addEventListener("change", () => { settings.onTop = $("ontop").checked; bridge.setOnTop(settings.onTop); save(); });
+bridge.onOnTop((on) => { settings.onTop = on; $("ontop").checked = on; bridge.setOnTop(on); save(); });
 
 function setEnabled(on) {
   enabled = on;
@@ -53,7 +54,14 @@ $("grant").addEventListener("click", () => bridge.askAccess().then(checkAccess))
 checkAccess(); setInterval(checkAccess, 2000);
 
 let fatal = "";
+let lastState = "";
+function report() {
+  const s = { enabled, status: $("status").textContent };
+  const k = JSON.stringify(s);
+  if (k !== lastState) { lastState = k; bridge.state(s); }
+}
 function showStatus(text) {
+  queueMicrotask(report);
   const el = $("status");
   el.className = "pill";
   if (text) fatal = text;

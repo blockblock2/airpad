@@ -9,4 +9,6 @@ contextBridge.exposeInMainWorld("airpad", {
   askAccess: () => ipcRenderer.invoke("ask-access"),
   setOnTop: (on) => ipcRenderer.send("on-top", on),
   onToggle: (cb) => ipcRenderer.on("toggle", () => cb()),
+  onOnTop: (cb) => ipcRenderer.on("on-top", (e, on) => cb(on)),
+  state: (s) => ipcRenderer.send("state", s),
 });

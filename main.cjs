@@ -1,6 +1,6 @@
 // AirPad — main process. Opens the little camera window, and passes mouse
 // moves/clicks from it to the macOS mouse helper (mouse.js).
-const { app, BrowserWindow, ipcMain, systemPreferences, globalShortcut, protocol, net, shell, session } = require("electron");
+const { app, BrowserWindow, ipcMain, systemPreferences, globalShortcut, protocol, net, shell, session, Tray, Menu, nativeImage } = require("electron");
 const { spawn } = require("node:child_process");
 const path = require("node:path");
 const fs = require("node:fs");
@@ -10,6 +10,9 @@ const MODEL_URL = "https://storage.googleapis.com/mediapipe-models/hand_landmark
 const isMac = process.platform === "darwin";
 
 app.setName("AirPad");
+// Only one AirPad at a time: opening it again just shows the camera window.
+if (!app.requestSingleInstanceLock()) { app.quit(); process.exit(0); }
+app.on("second-instance", () => showWindow());
 // Keep tracking at full speed even when AirPad's window is behind other windows.
 app.commandLine.appendSwitch("disable-renderer-backgrounding");
 app.commandLine.appendSwitch("disable-background-timer-throttling");
@@ -22,7 +25,8 @@ protocol.registerSchemesAsPrivileged([{
   privileges: { standard: true, secure: true, supportFetchAPI: true, corsEnabled: true, stream: true },
 }]);
 
-let win = null, helper = null, quitting = false;
+let win = null, helper = null, quitting = false, tray = null;
+let ui = { enabled: true, status: "Starting…", onTop: true };
 
 // ---------- mouse helper ----------
 function startHelper() {
@@ -67,7 +71,33 @@ function createWindow() {
   });
   win.setVisibleOnAllWorkspaces(true, { visibleOnFullScreen: true });
   win.loadURL("app://airpad/renderer/index.html");
+  // Closing the window just hides it; AirPad keeps working from the menu bar.
+  win.on("close", (e) => { if (!quitting) { e.preventDefault(); win.hide(); updateTray(); } });
+  win.on("show", updateTray);
   win.on("closed", () => { win = null; });
+}
+
+// ---------- menu bar icon ----------
+function showWindow() {
+  if (!win) return;
+  win.show(); win.focus(); app.focus({ steal: true });
+}
+function updateTray() {
+  if (!tray) return;
+  const img = nativeImage.createFromPath(path.join(__dirname, "tray", ui.enabled ? "trayOnTemplate.png" : "trayOffTemplate.png"));
+  img.setTemplateImage(true);
+  tray.setImage(img);
+  tray.setToolTip("AirPad — " + ui.status);
+  const visible = !!(win && win.isVisible());
+  tray.setContextMenu(Menu.buildFromTemplate([
+    { label: "AirPad: " + ui.status, enabled: false },
+    { type: "separator" },
+    { label: ui.enabled ? "Turn Off" : "Turn On", accelerator: "Control+Alt+A", click: () => win && win.webContents.send("toggle") },
+    { label: visible ? "Hide Camera Window" : "Show Camera Window", click: () => (visible ? win.hide() : showWindow()) },
+    { label: "Keep Window on Top", type: "checkbox", checked: ui.onTop, click: (m) => win && win.webContents.send("on-top", m.checked) },
+    { type: "separator" },
+    { label: "Quit AirPad", accelerator: "Command+Q", click: () => app.quit() },
+  ]));
 }
 
 app.whenReady().then(async () => {
@@ -87,6 +117,9 @@ app.whenReady().then(async () => {
 
   if (isMac) { try { await systemPreferences.askForMediaAccess("camera"); } catch {} }
   startHelper();
+  if (isMac && app.dock) app.dock.hide(); // a menu bar app: no Dock icon
+  tray = new Tray(nativeImage.createEmpty());
+  updateTray();
   createWindow();
 
   globalShortcut.register("Control+Alt+A", () => { if (win) win.webContents.send("toggle"); });
@@ -106,9 +139,15 @@ ipcMain.handle("ask-access", () => {
   if (!ok) shell.openExternal("x-apple.systempreferences:com.apple.preference.security?Privacy_Accessibility");
   return ok;
 });
-ipcMain.on("on-top", (e, on) => { if (win) win.setAlwaysOnTop(!!on); });
+ipcMain.on("on-top", (e, on) => { ui.onTop = !!on; if (win) win.setAlwaysOnTop(ui.onTop); updateTray(); });
+ipcMain.on("state", (e, s) => {
+  const changed = s.enabled !== ui.enabled || s.status !== ui.status;
+  ui.enabled = !!s.enabled; ui.status = String(s.status || "");
+  if (changed) updateTray();
+});
 
-app.on("window-all-closed", () => app.quit());
+app.on("before-quit", () => { quitting = true; });
+app.on("activate", showWindow); // opening AirPad again (Spotlight/Finder) shows the window
 app.on("will-quit", () => {
   quitting = true;
   globalShortcut.unregisterAll();
