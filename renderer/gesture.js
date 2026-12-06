@@ -1,0 +1,135 @@
+// AirPad gesture engine: turns hand landmarks (from MediaPipe, 21 points per hand)
+// into mouse moves and clicks. No camera or DOM code in here, so it can be tested
+// with made-up hands (see test/gesture.test.js).
+//
+//  - Moving: follows the middle of your palm, like a finger on a trackpad.
+//    When your hand leaves the camera and comes back, the cursor doesn't jump
+//    (same as lifting your finger off a trackpad).
+//  - Clicking: a quick "tap" of your index finger (it flicks and comes back).
+//    Two quick taps = double-click. Tap and hold = drag, let go to drop.
+(function (root) {
+  "use strict";
+
+  var WRIST = 0, INDEX_TIP = 8, INDEX_KNUCKLE = 5, MIDDLE_KNUCKLE = 9, PINKY_KNUCKLE = 17;
+
+  // One Euro filter: smooths jitter when the hand is still, stays snappy when it moves.
+  function OneEuro(minCutoff, beta) {
+    this.minCutoff = minCutoff; this.beta = beta; this.dCutoff = 1;
+    this.x = null; this.dx = 0; this.t = 0;
+  }
+  function alpha(cutoff, dt) { var tau = 1 / (2 * Math.PI * cutoff); return 1 / (1 + tau / dt); }
+  OneEuro.prototype.filter = function (x, t) {
+    if (this.x === null) { this.x = x; this.t = t; return x; }
+    var dt = Math.max(1e-3, (t - this.t) / 1000); this.t = t;
+    var d = (x - this.x) / dt;
+    this.dx += alpha(this.dCutoff, dt) * (d - this.dx);
+    var cutoff = this.minCutoff + this.beta * Math.abs(this.dx);
+    this.x += alpha(cutoff, dt) * (x - this.x);
+    return this.x;
+  };
+
+  var TAP_MAX_MS = 450;      // longer than this = hold (drag)
+  var DOUBLE_MS = 450;       // second tap within this = double-click
+  var ONSET_MS = 260;        // a tap has to happen fast; slow finger drift is ignored
+  var AFTER_CLICK_MS = 120;  // keep the cursor still for a moment after a click
+
+  function createGesture(options) {
+    var opts = { speed: 5, tapSensitivity: 5 };
+    var g = {};
+    var fx, fy, prev, size, base, remX, remY;
+    var state, pressStart, lastLow, lastClick, clickCount, freezeUntil;
+
+    function reset() {
+      fx = new OneEuro(1.2, 8); fy = new OneEuro(1.2, 8);
+      prev = null; size = null; base = null; remX = 0; remY = 0;
+      state = "idle"; pressStart = 0; lastLow = 0; freezeUntil = 0;
+    }
+    reset(); lastClick = -1e9; clickCount = 0;
+
+    g.set = function (o) { for (var k in o) if (o[k] !== undefined) opts[k] = Number(o[k]); };
+    g.set(options || {});
+    g.thresholds = function () {
+      var on = Math.max(0.12, 0.45 - 0.03 * opts.tapSensitivity);
+      return { on: on, off: on * 0.5 };
+    };
+    g.state = function () { return state; };
+
+    // The hand went out of view. Lets go of a drag, and forgets the hand's position.
+    g.lost = function () {
+      var events = state === "dragging" ? ["up"] : [];
+      reset();
+      return events;
+    };
+
+    // lm: 21 points {x, y, z} (0..1, from the camera image, not mirrored)
+    // t: time in ms; aspect: camera width / height
+    g.update = function (lm, t, aspect) {
+      aspect = aspect || 16 / 9;
+      var P = function (i) { return [lm[i].x * aspect, lm[i].y, (lm[i].z || 0) * aspect]; };
+      var w = P(WRIST), a = P(INDEX_KNUCKLE), m = P(MIDDLE_KNUCKLE), p = P(PINKY_KNUCKLE), tip = P(INDEX_TIP);
+      var palm = [0, 1, 2].map(function (k) { return (w[k] + a[k] + m[k] + p[k]) / 4; });
+      var rawSize = Math.hypot(m[0] - w[0], m[1] - w[1]) || 0.2;
+      size = size === null ? rawSize : size + 0.1 * (rawSize - size);
+
+      var out = { dx: 0, dy: 0, events: [], meter: 0, state: state };
+
+      // ---- tap detection: where is the fingertip compared to the palm? ----
+      var o = [0, 1, 2].map(function (k) { return (tip[k] - palm[k]) / size; });
+      if (base === null) { base = o.slice(); lastLow = t; }
+      var dev = Math.hypot(o[0] - base[0], o[1] - base[1], o[2] - base[2]);
+      var th = g.thresholds();
+      out.meter = dev / th.on;
+
+      if (state === "idle") {
+        if (dev < th.off) {
+          lastLow = t;
+          for (var k = 0; k < 3; k++) base[k] += 0.08 * (o[k] - base[k]); // slowly learn your resting finger
+        }
+        if (dev > th.on) {
+          if (t - lastLow <= ONSET_MS) { state = "pressing"; pressStart = t; }
+          else { base = o.slice(); lastLow = t; } // a slow change of pose, not a tap
+        }
+      } else if (state === "pressing") {
+        if (dev < th.off) {
+          if (t - pressStart <= TAP_MAX_MS) {
+            clickCount = (t - lastClick <= DOUBLE_MS) ? Math.min(clickCount + 1, 3) : 1;
+            lastClick = t;
+            out.events.push("click:" + clickCount);
+            freezeUntil = t + AFTER_CLICK_MS;
+          }
+          state = "idle"; lastLow = t;
+        } else if (t - pressStart > TAP_MAX_MS) {
+          state = "dragging"; out.events.push("down");
+        }
+      } else if (state === "dragging") {
+        if (dev < th.off) { state = "idle"; lastLow = t; out.events.push("up"); freezeUntil = t + AFTER_CLICK_MS; }
+      }
+      out.state = state;
+
+      // ---- moving ----
+      var sx = fx.filter(palm[0], t), sy = fy.filter(palm[1], t);
+      if (prev) {
+        var dt = Math.max(1, t - prev.t) / 1000;
+        var scale = Math.min(2, Math.max(0.5, 0.25 / size)); // far-away hand still moves the cursor
+        var ux = -(sx - prev.x) * scale, uy = (sy - prev.y) * scale; // mirror left/right
+        var v = Math.hypot(ux, uy) / dt;
+        var accel = 0.5 + 1.5 * Math.min(1.5, v / 1.0); // slow = precise, fast = far
+        var gain = 1000 * (opts.speed / 5) * accel;
+        var still = state === "pressing" || t < freezeUntil;
+        if (!still) {
+          remX += ux * gain; remY += uy * gain;
+          out.dx = Math.trunc(remX); out.dy = Math.trunc(remY);
+          remX -= out.dx; remY -= out.dy;
+        } else { remX = 0; remY = 0; }
+      }
+      prev = { x: sx, y: sy, t: t };
+      return out;
+    };
+
+    return g;
+  }
+
+  var api = { createGesture: createGesture };
+  if (typeof module !== "undefined" && module.exports) module.exports = api;
+  else root.AirPadGesture = api;
+})(typeof window !== "undefined" ? window : globalThis);

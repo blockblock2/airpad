@@ -1,0 +1,18 @@
+{
+  "name": "airpad",
+  "version": "1.0.0",
+  "description": "Turn the air in front of your webcam into a trackpad: move your hand to move the mouse, tap your finger to click.",
+  "main": "main.cjs",
+  "private": true,
+  "scripts": {
+    "start": "electron .",
+    "test": "node --test test/*.test.js"
+  },
+  "license": "MIT",
+  "dependencies": {
+    "@mediapipe/tasks-vision": "^0.10.0"
+  },
+  "devDependencies": {
+    "electron": "^33.0.0"
+  }
+}
