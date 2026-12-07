@@ -2,6 +2,7 @@
 // AirPad starts it with: osascript -l JavaScript mouse.js
 // and sends it one command per line:
 //   m DX DY   move the cursor by DX, DY pixels (drags if the button is down)
+//   a X Y     move the cursor to X, Y on the screen
 //   c N       click (N = 1 single, 2 double, 3 triple)
 //   d / u     press / let go of the left button (for dragging)
 //   p         print where the cursor is ("pos X Y"), used by AirPad's mouse check
@@ -53,10 +54,15 @@ function handle(line) {
     var x = Math.min(area.x2, Math.max(area.x1, p.x + Number(a[1] || 0)));
     var y = Math.min(area.y2, Math.max(area.y1, p.y + Number(a[2] || 0)));
     post(buttonDown ? DRAGGED : MOVED, { x: x, y: y });
+  } else if (cmd === "a") {
+    if (!area || Date.now() - areaAt > 3000) { area = screens(); areaAt = Date.now(); }
+    var ax = Math.min(area.x2, Math.max(area.x1, Number(a[1] || 0)));
+    var ay = Math.min(area.y2, Math.max(area.y1, Number(a[2] || 0)));
+    post(buttonDown ? DRAGGED : MOVED, { x: ax, y: ay });
   } else if (cmd === "c") {
     var n = Math.max(1, Math.min(3, Number(a[1]) || 1));
     if (buttonDown) { post(UP, p, 1); buttonDown = false; }
-    post(DOWN, p, n); post(UP, p, n);
+    post(DOWN, p, n); delay(0.035); post(UP, p, n);
   } else if (cmd === "d") {
     if (!buttonDown) { post(DOWN, p, 1); buttonDown = true; }
   } else if (cmd === "u") {

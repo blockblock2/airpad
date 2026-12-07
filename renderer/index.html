@@ -52,9 +52,9 @@
     color: #ffc7ae; border-radius: 12px; padding: 10px 12px; gap: 8px; }
   .banner.show { display: grid; }
   .banner button:not(.ghost) { background: var(--warn); color: #2a0f00; }
-  .seg-row { display: grid; grid-template-columns: 92px 1fr; align-items: center; gap: 8px; color: var(--dim); }
+  .seg-row { display: grid; grid-template-columns: 72px 1fr; align-items: center; gap: 8px; color: var(--dim); }
   .seg { display: grid; grid-template-columns: 1fr 1fr; background: var(--bg); border-radius: 9px; padding: 3px; gap: 3px; }
-  .seg button { padding: 5px 8px; background: transparent; color: var(--dim); border-radius: 7px; font-weight: 600; }
+  .seg button { white-space: nowrap; padding: 5px 4px; background: transparent; color: var(--dim); border-radius: 7px; font-weight: 600; }
   .seg button.on { background: var(--line); color: var(--text); }
   .btns { display: flex; gap: 8px; flex-wrap: wrap; }
   .btns.main button { flex: 1; }
@@ -74,6 +74,7 @@
   .calib .btns { justify-content: flex-end; }
   .calib .btns button { padding: 7px 12px; }
   .calib .btns button:not(.ghost) { background: var(--accent); color: #1b1600; }
+  .target { display: block; margin: 6px auto 4px; background: var(--accent); color: #1b1600; padding: 10px 18px; }
   .ok { color: var(--go); } .bad { color: var(--warn); }
   .warnText { color: #ffc7ae !important; }
   .prog { height: 6px; background: var(--line); border-radius: 99px; overflow: hidden; margin-top: 4px; }
@@ -115,8 +116,9 @@
   </div>
 
   <div class="card">
+    <div class="row seg-row">Move <div class="seg" id="moveMode"><button data-mode="follow">Follow hand</button><button data-mode="trackpad">Trackpad</button></div></div>
     <div class="row seg-row">Click with <div class="seg" id="clickMode"><button data-mode="tap">Tap</button><button data-mode="pinch">Pinch</button></div></div>
-    <label class="row">Speed <input type="range" id="speed" min="1" max="10" step="1"><output id="speedOut"></output></label>
+    <label class="row"><span id="speedLabel">Speed</span> <input type="range" id="speed" min="1" max="10" step="1"><output id="speedOut"></output></label>
     <label class="row" id="tapRow">Tap sensitivity <input type="range" id="tap" min="1" max="10" step="1"><output id="tapOut"></output></label>
     <label class="check"><input type="checkbox" id="ontop"> Keep this window on top</label>
   </div>

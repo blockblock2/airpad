@@ -78,7 +78,7 @@ test("tap and hold drags, and moving while holding moves the cursor", () => {
 });
 
 test("slowly changing finger pose doesn't click", () => {
-  const frames = Array.from({ length: 90 }, (_, i) => hand(0.5, 0.5, Math.min(1, i / 60)));
+  const frames = Array.from({ length: 160 }, (_, i) => hand(0.5, 0.5, Math.min(1, i / 150)));
   const r = run(createGesture(), [...still(20), ...frames, ...still(30, 1)]);
   assert.deepStrictEqual(r.events, []);
 });
@@ -152,4 +152,20 @@ test("pinch mode: a quick pinch clicks, a slow pinch still clicks, holding drags
 test("pinch mode: bending the pointer finger alone doesn't click", () => {
   const ev = run3d(createGesture({ clickMode: "pinch" }), [...rest3d(10), [35, 0.07, 0], [35, 0.07, 0], ...rest3d(10)]);
   assert.deepStrictEqual(ev, []);
+});
+
+test("follow hand: the cursor spot follows the hand (mirrored) and holds still during a tap", () => {
+  const g = createGesture();
+  let r;
+  for (let i = 0; i < 20; i++) r = g.update(hand(0.3, 0.5), i * 33, ASPECT); // hand on the camera's left = your right
+  assert.ok(r.pos.u > 0.7, "u " + r.pos.u);
+  for (let i = 20; i < 40; i++) r = g.update(hand(0.7, 0.5), i * 33, ASPECT);
+  assert.ok(r.pos.u < 0.3, "u " + r.pos.u);
+  r = g.update(hand(0.7, 0.5, 1), 40 * 33, ASPECT);
+  assert.strictEqual(r.hold, true);
+});
+
+test("a drag lets go by itself if the finger never comes back", () => {
+  const ev = run(createGesture(), [...still(20), ...still(300, 1)]).events;
+  assert.deepStrictEqual(ev, ["down", "up"]);
 });

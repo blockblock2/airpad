@@ -1,6 +1,6 @@
 {
   "name": "airpad",
-  "version": "1.4.0",
+  "version": "1.5.0",
   "description": "Turn the air in front of your webcam into a trackpad: move your hand to move the mouse, tap your finger to click.",
   "main": "main.cjs",
   "private": true,

@@ -3,14 +3,14 @@ import { FilesetResolver, HandLandmarker } from "../node_modules/@mediapipe/task
 
 const $ = (id) => document.getElementById(id);
 const bridge = window.airpad || { // lets the page open in a normal browser for testing
-  move() {}, click() {}, down() {}, up() {}, setOnTop() {}, onToggle() {}, onOnTop() {}, state() {},
+  move() {}, moveTo() {}, clickTest: async () => false, click() {}, down() {}, up() {}, setOnTop() {}, onToggle() {}, onOnTop() {}, state() {},
   status: async () => ({ mac: false }), askAccess: async () => true,
   mouseCheck: async () => ({ ok: false, reason: "Not running inside AirPad (browser preview)." }),
 };
 
 // ---------- settings (remembered between launches) ----------
 const saved = (() => { try { return JSON.parse(localStorage.getItem("airpad") || "{}"); } catch { return {}; } })();
-const settings = { speed: 5, tapSensitivity: 5, tapThreshold: 0, clickMode: "tap", onTop: true, ...saved };
+const settings = { speed: 5, tapSensitivity: 5, tapThreshold: 0, clickMode: "tap", moveMode: "follow", onTop: true, ...saved };
 const save = () => { try { localStorage.setItem("airpad", JSON.stringify(settings)); } catch {} };
 // v2 measures taps by 3D finger bend, so old calibrations don't fit: calibrate again.
 if (settings.calibVersion !== 2) { settings.calibVersion = 2; settings.tapThreshold = 0; settings.offeredCalib = false; save(); }
@@ -43,6 +43,15 @@ for (const b of document.querySelectorAll("#clickMode button")) b.addEventListen
   settings.clickMode = b.dataset.mode; gesture.set({ clickMode: settings.clickMode }); save(); showClickMode();
 });
 showClickMode();
+function showMoveMode() {
+  for (const b of document.querySelectorAll("#moveMode button")) b.classList.toggle("on", b.dataset.mode === settings.moveMode);
+  $("speedLabel").textContent = settings.moveMode === "follow" ? "Reach" : "Speed";
+  $("speedLabel").title = settings.moveMode === "follow" ? "Higher = a smaller hand movement covers the whole screen" : "";
+}
+for (const b of document.querySelectorAll("#moveMode button")) b.addEventListener("click", () => {
+  settings.moveMode = b.dataset.mode; gesture.set({ moveMode: settings.moveMode }); save(); showMoveMode();
+});
+showMoveMode();
 $("ontop").checked = settings.onTop;
 bridge.setOnTop(settings.onTop);
 $("ontop").addEventListener("change", () => { settings.onTop = $("ontop").checked; bridge.setOnTop(settings.onTop); save(); });
@@ -95,6 +104,17 @@ function showStatus(text) {
 }
 
 // ---------- mouse ----------
+let lastPos = null;
+function sendMove(r) {
+  if (settings.moveMode === "follow") {
+    if (r.hold || !r.pos) return;
+    // skip tiny changes (< about 1 pixel) so a still hand means a still cursor
+    if (lastPos && Math.abs(r.pos.u - lastPos.u) < 0.0007 && Math.abs(r.pos.v - lastPos.v) < 0.0007) return false;
+    lastPos = r.pos; bridge.moveTo(r.pos.u, r.pos.v); return true;
+  }
+  if (r.dx || r.dy) { bridge.move(r.dx, r.dy); return true; }
+  return false;
+}
 function apply(e) {
   if (e.startsWith("click:")) bridge.click(Number(e.slice(6)));
   else if (e === "down") bridge.down();
@@ -126,14 +146,31 @@ function startCalib() {
   document.body.classList.add("calibrating");
   showStatus();
   calibView(`<h2>1 · Mouse check</h2><p>AirPad is nudging your cursor a little to check that macOS lets it…</p>`, [["Cancel", endCalib, "ghost"]]);
-  checkMouse().then((r) => {
+  checkMouse().then(async (r) => {
     if (!calib || calib.step !== "mouse") return;
-    calibView(r.ok
-      ? `<h2>1 · Mouse check <span class="ok">✓</span></h2><p>AirPad can move your mouse.</p>`
-      : `<h2>1 · Mouse check <span class="bad">✗</span></h2><p>${r.reason || "macOS blocked AirPad."}</p>
-         <p>In <b>System Settings → Privacy &amp; Security</b>, turn on <b>AirPad</b> under <b>System &amp; App Protection Override</b>, and also under <b>Accessibility</b>. Then quit AirPad from the menu bar and open it again.</p>
-         <p class="small">You can still calibrate your taps now.</p>`,
-      [["Cancel", endCalib, "ghost"], ...(r.ok ? [] : [["Check again", startCalib, "ghost"]]), ["Next", settings.clickMode === "pinch" ? tryStep : restStep]]);
+    let clicked = null;
+    if (r.ok) {
+      calibView(`<h2>1 · Mouse check</h2><p>Moving works ✓. Now AirPad is clicking this button by itself…</p>
+        <button id="clickTarget" class="target">Click target</button>`, [["Cancel", endCalib, "ghost"]]);
+      clicked = false;
+      const t = $("clickTarget");
+      t.addEventListener("click", () => { clicked = true; t.textContent = "Clicked ✓"; });
+      const rc = t.getBoundingClientRect();
+      try { await bridge.clickTest(rc.left + rc.width / 2, rc.top + rc.height / 2); } catch {}
+      await new Promise((res) => setTimeout(res, 300));
+      if (!calib || calib.step !== "mouse") return;
+    }
+    const help = `<p>In <b>System Settings → Privacy &amp; Security</b>, turn on <b>AirPad</b> under <b>System &amp; App Protection Override</b> (choose <b>At Any Time</b>, and allow <b>all apps</b> if it asks which apps), and also under <b>Accessibility</b>. Then quit AirPad from the menu bar and open it again.</p>`;
+    const next = settings.clickMode === "pinch" ? tryStep : restStep;
+    if (r.ok && clicked) {
+      calibView(`<h2>1 · Mouse check <span class="ok">✓</span></h2><p>AirPad can move <b>and click</b> your mouse.</p>`, [["Cancel", endCalib, "ghost"], ["Next", next]]);
+    } else if (r.ok) {
+      calibView(`<h2>1 · Mouse check <span class="bad">✗</span></h2><p>AirPad can <b>move</b> the mouse, but macOS blocked its <b>click</b>.</p>${help}<p class="small">You can still calibrate now.</p>`,
+        [["Cancel", endCalib, "ghost"], ["Check again", startCalib, "ghost"], ["Next", next]]);
+    } else {
+      calibView(`<h2>1 · Mouse check <span class="bad">✗</span></h2><p>${r.reason || "macOS blocked AirPad."}</p>${help}<p class="small">You can still calibrate now.</p>`,
+        [["Cancel", endCalib, "ghost"], ["Check again", startCalib, "ghost"], ["Next", next]]);
+    }
   });
 }
 
@@ -207,7 +244,7 @@ function calibFrame(lm, now, aspect, world) {
     }
     if (c.peaks.length >= TAPS || now - c.start > TAP_TIMEOUT_MS) finishTaps();
   } else if (calib.step === "try") {
-    if (r.dx || r.dy) { bridge.move(r.dx, r.dy); calib.moved += Math.abs(r.dx) + Math.abs(r.dy); }
+    if (sendMove(r)) calib.moved += settings.moveMode === "follow" ? 4 : Math.abs(r.dx) + Math.abs(r.dy);
     for (const e of r.events) {
       let label = "";
       if (e.startsWith("click:")) { calib.clicks++; label = ["", "Click!", "Double-click!", "Triple-click!"][Number(e.slice(6))]; }
@@ -290,7 +327,7 @@ async function start() {
         calibFrame(lm, now, aspect, world);
       } else if (lm && enabled) {
         const r = gesture.update(lm, now, aspect, world);
-        if (r.dx || r.dy) bridge.move(r.dx, r.dy); // always send: the mouse check tells you if macOS blocks it
+        sendMove(r); // always send: the mouse check tells you if macOS blocks it
         r.events.forEach(apply);
       } else if (was && !lm) {
         for (const e of gesture.lost()) apply(e);

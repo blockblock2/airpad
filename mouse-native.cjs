@@ -16,9 +16,12 @@ function load(screen) {
   const CGPreflightPostEventAccess = CG.func("bool CGPreflightPostEventAccess()");
   const CGRequestPostEventAccess = CG.func("bool CGRequestPostEventAccess()");
   const CFRelease = CF.func("void CFRelease(void *cf)");
+  const CGEventSourceCreate = CG.func("void *CGEventSourceCreate(int32_t state)");
+  // Events come from a "hardware-like" source, so apps treat them like a real mouse.
+  const source = CGEventSourceCreate(1); // kCGEventSourceStateHIDSystemState
 
   const MOVED = 5, DRAGGED = 6, DOWN = 1, UP = 2, LEFT = 0, HID_TAP = 0, CLICK_STATE = 1;
-  let buttonDown = false;
+  let buttonDown = false, busy = false;
 
   function where() {
     const e = CGEventCreate(null);
@@ -27,7 +30,7 @@ function load(screen) {
     return { x: p.x, y: p.y };
   }
   function post(type, pt, clicks) {
-    const e = CGEventCreateMouseEvent(null, type, pt, LEFT);
+    const e = CGEventCreateMouseEvent(source, type, pt, LEFT);
     if (!e) throw new Error("macOS didn't make the mouse event");
     if (clicks) CGEventSetIntegerValueField(e, CLICK_STATE, clicks);
     CGEventPost(HID_TAP, e);
@@ -55,11 +58,20 @@ function load(screen) {
       const p = where();
       post(buttonDown ? DRAGGED : MOVED, clamp(p.x + dx, p.y + dy));
     },
+    moveTo(x, y) {
+      post(buttonDown ? DRAGGED : MOVED, clamp(x, y));
+    },
+    // Press, wait a moment, let go — like a real click. (Pressing and letting go
+    // at the same instant gets ignored by some apps.)
     click(n) {
       const p = where();
       if (buttonDown) { post(UP, p, 1); buttonDown = false; }
-      post(DOWN, p, n); post(UP, p, n);
+      post(MOVED, p);
+      post(DOWN, p, n);
+      busy = true;
+      setTimeout(() => { busy = false; post(UP, where(), n); }, 35);
     },
+    busy: () => busy,
     down() { if (!buttonDown) { post(DOWN, where(), 1); buttonDown = true; } },
     up() { if (buttonDown) { post(UP, where(), 1); buttonDown = false; } },
   };

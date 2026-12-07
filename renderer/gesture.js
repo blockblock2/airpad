@@ -37,24 +37,26 @@
 
   var TAP_MAX_MS = 450;      // longer than this = hold (drag)
   var DOUBLE_MS = 450;       // second tap within this = double-click
-  var ONSET_MS = 260;        // a tap has to happen fast; slow finger drift is ignored
+  var ONSET_MS = 400;        // a tap has to happen fast; slow finger drift is ignored
+  var DRAG_MAX_MS = 8000;    // a drag lets go by itself after this, so it can't get stuck
   var AFTER_CLICK_MS = 120;  // keep the cursor still for a moment after a click
 
   function createGesture(options) {
-    var opts = { speed: 5, tapSensitivity: 5, tapThreshold: 0, clickMode: "tap" };
+    var opts = { speed: 5, tapSensitivity: 5, tapThreshold: 0, clickMode: "tap", moveMode: "follow" };
     var g = {};
-    var fx, fy, prev, size, base, remX, remY;
-    var state, pressStart, lastLow, lastClick, clickCount, freezeUntil;
+    var fx, fy, ax, ay, prev, size, base, remX, remY;
+    var state, pressStart, lastLow, lastClick, clickCount, freezeUntil, waitRelease;
 
     function reset() {
-      fx = new OneEuro(1.2, 8); fy = new OneEuro(1.2, 8);
+      fx = new OneEuro(2.5, 12); fy = new OneEuro(2.5, 12);
+      ax = new OneEuro(1.5, 6); ay = new OneEuro(1.5, 6);
       prev = null; size = null; base = null; remX = 0; remY = 0;
-      state = "idle"; pressStart = 0; lastLow = 0; freezeUntil = 0;
+      state = "idle"; pressStart = 0; lastLow = 0; freezeUntil = 0; waitRelease = false;
     }
     reset(); lastClick = -1e9; clickCount = 0;
 
     g.set = function (o) {
-      for (var k in o) if (o[k] !== undefined) opts[k] = k === "clickMode" ? String(o[k]) : Number(o[k]);
+      for (var k in o) if (o[k] !== undefined) opts[k] = (k === "clickMode" || k === "moveMode") ? String(o[k]) : Number(o[k]);
     };
     g.set(options || {});
     // tapThreshold comes from calibration; otherwise the Tap sensitivity slider decides.
@@ -92,7 +94,7 @@
         var H = world || lm;
         var r = len(sub(H[THUMB_TIP], H[INDEX_TIP])) / (len(sub(H[WRIST], H[MIDDLE_KNUCKLE])) || 1);
         dev = (0.75 - r) / 0.45; // touching ≈ 1+, apart ≈ 0 or less
-        th = { on: 1, off: 0.5 };
+        th = { on: 1, off: 0.73 };
       } else {
         var o;
         if (world) {
@@ -109,10 +111,12 @@
       out.meter = dev / th.on;
       out.dev = dev;
 
-      if (state === "idle") {
-        if (dev < th.off) {
-          lastLow = t;
-          if (!pinch) for (var k = 0; k < o.length; k++) base[k] += 0.08 * (o[k] - base[k]); // slowly learn your resting finger
+      if (waitRelease && dev < th.off) waitRelease = false;
+      if (state === "idle" && !waitRelease) {
+        if (dev < th.on * 0.6) lastLow = t;
+        if (!pinch && dev < th.on) {
+          var rate = dev < th.off ? 0.08 : 0.02; // slowly learn your resting finger
+          for (var k = 0; k < o.length; k++) base[k] += rate * (o[k] - base[k]);
         }
         if (dev > th.on) {
           if (pinch || t - lastLow <= ONSET_MS) { state = "pressing"; pressStart = t; }
@@ -131,11 +135,26 @@
           state = "dragging"; out.events.push("down");
         }
       } else if (state === "dragging") {
-        if (dev < th.off) { state = "idle"; lastLow = t; out.events.push("up"); freezeUntil = t + AFTER_CLICK_MS; }
+        if (dev < th.off || t - pressStart > DRAG_MAX_MS) {
+          if (dev >= th.off) waitRelease = true; // timed out: wait for the finger to come back first
+          state = "idle"; lastLow = t; out.events.push("up"); freezeUntil = t + AFTER_CLICK_MS;
+        }
       }
       out.state = state;
 
-      // ---- moving ----
+      // ---- where the cursor should be (Follow hand): the pointer knuckle's spot in the picture ----
+      // It barely moves when you tap. The middle part of the picture covers the whole screen;
+      // a higher Reach (speed) makes that part smaller, so less hand movement covers the screen.
+      var still = state === "pressing" || t < freezeUntil;
+      var kx = ax.filter(1 - lm[INDEX_KNUCKLE].x, t), ky = ay.filter(lm[INDEX_KNUCKLE].y, t); // mirrored
+      var half = Math.max(0.15, 0.5 - 0.03 * opts.speed);
+      out.pos = {
+        u: Math.min(1, Math.max(0, (kx - (0.5 - half)) / (2 * half))),
+        v: Math.min(1, Math.max(0, (ky - (0.45 - half)) / (2 * half))),
+      };
+      out.hold = still;
+
+      // ---- moving (Trackpad) ----
       var sx = fx.filter(palm[0], t), sy = fy.filter(palm[1], t);
       if (prev) {
         var dt = Math.max(1, t - prev.t) / 1000;
@@ -144,7 +163,6 @@
         var v = Math.hypot(ux, uy) / dt;
         var accel = 0.5 + 1.5 * Math.min(1.5, v / 1.0); // slow = precise, fast = far
         var gain = 1000 * (opts.speed / 5) * accel;
-        var still = state === "pressing" || t < freezeUntil;
         if (!still) {
           remX += ux * gain; remY += uy * gain;
           out.dx = Math.trunc(remX); out.dy = Math.trunc(remY);

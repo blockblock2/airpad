@@ -38,10 +38,13 @@ function loadNative() {
 }
 function mouse(action, ...args) {
   if (native) {
+    // while a click is pressed (35 ms), don't move — the click must land where it started
+    if ((action === "move" || action === "moveTo") && native.busy()) return;
     try { native[action](...args); } catch (e) { nativeError = e.message; }
     return;
   }
   if (action === "move") send(`m ${args[0] | 0} ${args[1] | 0}`);
+  else if (action === "moveTo") send(`a ${Math.round(args[0])} ${Math.round(args[1])}`);
   else if (action === "click") send(`c ${args[0]}`);
   else if (action === "down") send("d");
   else if (action === "up") send("u");
@@ -137,8 +140,8 @@ function modelFile() {
 
 function createWindow() {
   win = new BrowserWindow({
-    width: 340, height: 520, minWidth: 300, minHeight: 440,
-    title: "AirPad", alwaysOnTop: true, resizable: true, fullscreenable: false,
+    width: 340, height: 580, minWidth: 300, minHeight: 460,
+    title: "AirPad", alwaysOnTop: true, acceptFirstMouse: true, resizable: true, fullscreenable: false,
     backgroundColor: "#14161c",
     webPreferences: {
       preload: path.join(__dirname, "preload.cjs"),
@@ -203,6 +206,22 @@ app.whenReady().then(async () => {
 });
 
 ipcMain.on("move", (e, dx, dy) => mouse("move", dx | 0, dy | 0));
+// Follow hand: u, v are 0..1 across the main screen
+ipcMain.on("move-to", (e, u, v) => {
+  const b = screen.getPrimaryDisplay().bounds;
+  mouse("moveTo", b.x + Math.min(1, Math.max(0, u)) * (b.width - 1), b.y + Math.min(1, Math.max(0, v)) * (b.height - 1));
+});
+// Click test: really clicks a spot in AirPad's own window (x, y in the window), then puts the cursor back.
+ipcMain.handle("click-test", async (e, x, y) => {
+  if (!win) return false;
+  const back = native ? native.where() : null;
+  const b = win.getContentBounds();
+  win.show();
+  mouse("moveTo", b.x + x, b.y + y); await wait(80);
+  mouse("click", 1); await wait(250);
+  if (back) mouse("moveTo", back.x, back.y);
+  return true;
+});
 ipcMain.on("click", (e, n) => mouse("click", Math.max(1, Math.min(3, n | 0))));
 ipcMain.on("down", () => mouse("down"));
 ipcMain.on("up", () => mouse("up"));
