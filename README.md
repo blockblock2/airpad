@@ -38,6 +38,6 @@ AirPad checks for real that it can move the mouse. If it can't, an orange banner
 
 - `renderer/app.js` reads the camera and finds 21 points on your hand with Google's MediaPipe Hand Landmarker.
 - `renderer/gesture.js` turns those points into moves and taps (tested in `test/`, run `npm test`).
-- `mouse.js` is a tiny JavaScript-for-Automation helper (built into macOS) that actually moves and clicks the mouse.
+- `mouse-native.cjs` moves and clicks the mouse from inside AirPad with macOS's CoreGraphics (through [koffi](https://koffi.dev)). `mouse.js` is a backup helper in case that can't load.
 
 Mac only for now.

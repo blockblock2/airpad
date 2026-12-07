@@ -1,6 +1,6 @@
-// AirPad — main process. Opens the little camera window, and passes mouse
-// moves/clicks from it to the macOS mouse helper (mouse.js).
-const { app, BrowserWindow, ipcMain, systemPreferences, globalShortcut, protocol, net, shell, session, Tray, Menu, nativeImage } = require("electron");
+// AirPad — main process. Opens the little camera window, and turns the moves and
+// clicks it sends into real mouse events (mouse-native.cjs; mouse.js is a backup).
+const { app, BrowserWindow, ipcMain, systemPreferences, globalShortcut, protocol, net, shell, session, Tray, Menu, nativeImage, screen } = require("electron");
 const { spawn } = require("node:child_process");
 const path = require("node:path");
 const fs = require("node:fs");
@@ -28,7 +28,26 @@ protocol.registerSchemesAsPrivileged([{
 let win = null, helper = null, quitting = false, tray = null;
 let ui = { enabled: true, status: "Starting…", onTop: true };
 
-// ---------- mouse helper ----------
+// ---------- mouse ----------
+// Main way: AirPad posts mouse events itself (so macOS checks AirPad's own permission).
+let native = null, nativeError = "";
+function loadNative() {
+  if (!isMac) return;
+  try { native = require("./mouse-native.cjs").load(screen); }
+  catch (e) { native = null; nativeError = e.message; console.error("[mouse] native failed, using helper:", e.message); }
+}
+function mouse(action, ...args) {
+  if (native) {
+    try { native[action](...args); } catch (e) { nativeError = e.message; }
+    return;
+  }
+  if (action === "move") send(`m ${args[0] | 0} ${args[1] | 0}`);
+  else if (action === "click") send(`c ${args[0]}`);
+  else if (action === "down") send("d");
+  else if (action === "up") send("u");
+}
+
+// Backup way: the osascript helper (mouse.js), only used if the main way can't load.
 let helperError = "", posWaiters = [];
 function startHelper() {
   if (!isMac || quitting) return;
@@ -59,7 +78,25 @@ const wait = (ms) => new Promise((r) => setTimeout(r, ms));
 // Really tries to move the mouse a little and checks that it moved.
 async function mouseCheck() {
   if (!isMac) return { ok: false, reason: "AirPad only works on a Mac." };
+  if (native) {
+    let allowed = false;
+    try { allowed = native.allowed(); } catch {}
+    try {
+      const a = native.where();
+      native.move(40, 0); await wait(120);
+      let b = native.where();
+      native.move(-40, 0);
+      if (Math.abs(b.x - a.x) < 5) { // maybe at the right edge: try left
+        native.move(-40, 0); await wait(120); b = native.where(); native.move(40, 0);
+      }
+      if (Math.abs(b.x - a.x) >= 5) return { ok: true };
+    } catch (e) { nativeError = e.message; }
+    return { ok: false, reason: allowed
+      ? "macOS says AirPad is allowed, but the cursor didn't move." + (nativeError ? " (" + nativeError + ")" : "")
+      : "macOS hasn't given AirPad permission to control the mouse yet." };
+  }
   if (!helper) { startHelper(); await wait(800); }
+  helperError = helperError || nativeError;
   const a = await cursor();
   if (!a) return { ok: false, reason: "AirPad's mouse helper didn't answer. " + helperError };
   send("m 40 0"); await wait(150);
@@ -155,7 +192,8 @@ app.whenReady().then(async () => {
   session.defaultSession.setPermissionCheckHandler((wc, perm) => perm === "media");
 
   if (isMac) { try { await systemPreferences.askForMediaAccess("camera"); } catch {} }
-  startHelper();
+  loadNative();
+  if (!native) startHelper();
   if (isMac && app.dock) app.dock.hide(); // a menu bar app: no Dock icon
   tray = new Tray(nativeImage.createEmpty());
   updateTray();
@@ -164,10 +202,10 @@ app.whenReady().then(async () => {
   globalShortcut.register("Control+Alt+A", () => { if (win) win.webContents.send("toggle"); });
 });
 
-ipcMain.on("move", (e, dx, dy) => send(`m ${dx | 0} ${dy | 0}`));
-ipcMain.on("click", (e, n) => send(`c ${Math.max(1, Math.min(3, n | 0))}`));
-ipcMain.on("down", () => send("d"));
-ipcMain.on("up", () => send("u"));
+ipcMain.on("move", (e, dx, dy) => mouse("move", dx | 0, dy | 0));
+ipcMain.on("click", (e, n) => mouse("click", Math.max(1, Math.min(3, n | 0))));
+ipcMain.on("down", () => mouse("down"));
+ipcMain.on("up", () => mouse("up"));
 ipcMain.handle("mouse-check", () => mouseCheck());
 ipcMain.handle("status", () => ({
   mac: isMac,
@@ -175,7 +213,9 @@ ipcMain.handle("status", () => ({
 }));
 ipcMain.handle("ask-access", () => {
   if (!isMac) return false;
-  const ok = systemPreferences.isTrustedAccessibilityClient(true); // shows the macOS prompt
+  let ok = false;
+  try { if (native) ok = native.ask(); } catch {}                  // macOS's "control your computer" prompt
+  ok = systemPreferences.isTrustedAccessibilityClient(!ok) || ok;   // the Accessibility prompt
   if (!ok) shell.openExternal("x-apple.systempreferences:com.apple.preference.security");
   return ok;
 });
@@ -191,5 +231,6 @@ app.on("activate", showWindow); // opening AirPad again (Spotlight/Finder) shows
 app.on("will-quit", () => {
   quitting = true;
   globalShortcut.unregisterAll();
-  if (helper) { send("u"); helper.stdin.end(); }
+  mouse("up");
+  if (helper) helper.stdin.end();
 });

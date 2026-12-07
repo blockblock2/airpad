@@ -50,7 +50,10 @@ fi
 # 3. Mac: a renamed copy of Electron, so the Dock says "AirPad" with its icon
 if [ "$(uname)" = "Darwin" ]; then
   APP="$RT/AirPad.app"
-  if [ ! -d "$APP" ] || [ "$(cat "$APP/.built" 2>/dev/null)" != "$HASH$LOCK" ]; then
+  # (The "built" note lives outside AirPad.app: any extra file inside the app
+  # breaks its signature, and then macOS forgets the permissions you gave it.)
+  rm -f "$APP/.built" 2>/dev/null
+  if [ ! -d "$APP" ] || [ "$(cat "$RT/.built" 2>/dev/null)" != "$HASH$LOCK" ] || ! codesign --verify "$APP" >/dev/null 2>&1; then
     E="$WORK/node_modules/electron/dist/Electron.app"
     [ -d "$E" ] || fail "Electron didn't install. Details: $LOG"
     rm -rf "$APP"; cp -R "$E" "$APP"
@@ -66,23 +69,31 @@ if [ "$(uname)" = "Darwin" ]; then
     case "$ICON" in *.icns) ;; *) ICON="$ICON.icns" ;; esac
     [ -f "$WORK/icon.png" ] && sips -s format icns "$WORK/icon.png" --out "$APP/Contents/Resources/$ICON" >>"$LOG" 2>&1
     codesign --force --deep --sign - "$APP" >>"$LOG" 2>&1
-    echo "$HASH$LOCK" > "$APP/.built"
+    echo "$HASH$LOCK" > "$RT/.built"
+    NEW=1
   fi
+  # Open it through macOS (not as a child of this Terminal window), so macOS
+  # sees AirPad itself — not Terminal — as the app using the camera and mouse.
   say "Opening AirPad…"
-  nohup "$APP/Contents/MacOS/Electron" "$WORK" >>"$LOG" 2>&1 &
+  open "$APP" --stdout "$LOG" --stderr "$LOG" --args "$WORK" || fail "Couldn't open $APP"
+  sleep 4
+  if ! pgrep -f "$APP/Contents/MacOS/" >/dev/null; then
+    echo
+    tail -n 25 "$LOG" 2>/dev/null
+    fail "AirPad closed right after starting. The log above is also in $LOG"
+  fi
+  echo
+  echo "   AirPad is open — look for its icon in the menu bar. You can close this window."
+  if [ -n "$NEW" ]; then
+    echo
+    echo "   AirPad was just (re)built, so macOS needs your OK again:"
+    echo "   System Settings → Privacy & Security → System & App Protection Override"
+    echo "   (and Accessibility): remove any old AirPad with −, then add $APP with +."
+  fi
 else
   say "Opening AirPad…"
   nohup "$WORK/node_modules/.bin/electron" "$WORK" >>"$LOG" 2>&1 &
-fi
-PID=$!
-disown
-sleep 3
-if ! kill -0 "$PID" 2>/dev/null; then
+  disown
   echo
-  tail -n 25 "$LOG" 2>/dev/null
-  fail "AirPad closed right after starting. The log above is also in $LOG"
+  echo "   AirPad is opening. You can close this window."
 fi
-echo
-echo "   AirPad is opening. You can close this window."
-echo "   First time? macOS will ask for the camera, and you need to turn on"
-echo "   AirPad in System Settings → Privacy & Security → Accessibility."
