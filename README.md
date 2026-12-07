@@ -39,6 +39,8 @@ Windows may ask to let AirPad use the camera — click **Yes**. No other permiss
 
 ## Tips
 
+- **Camera** (under the camera picture): pick which camera AirPad uses. It skips virtual cameras like OBS unless you choose one, and remembers your choice.
+
 - Keep your hand 30–60 cm (1–2 ft) from the camera, palm facing down or toward the screen.
 - The **Tap** bar under the camera shows how hard you're tapping. Cross the yellow line to click. If clicks are hard to do, raise **Tap sensitivity**; if it clicks by accident, lower it.
 - Slow hand movements are precise, fast ones go far.

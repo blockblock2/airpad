@@ -95,6 +95,8 @@
   #keyMsg:empty { display: none; }
   #keyMsg.bad { color: var(--warn); }
   .pill.pause { background: rgba(255,210,63,.15); color: var(--accent); }
+  .cam-row { display: grid; grid-template-columns: 52px 1fr; align-items: center; gap: 8px; color: var(--dim); font-size: 12px; margin-top: -2px; }
+  .cam-row select { min-width: 0; font: inherit; color: var(--text); background: var(--panel); border: 1px solid var(--line); border-radius: 8px; padding: 5px 8px; }
   .hint { color: var(--dim); font-size: 11px; text-align: center; }
   kbd { font: inherit; background: var(--line); border-radius: 4px; padding: 0 4px; color: var(--text); }
 </style>
@@ -116,6 +118,8 @@
     <canvas id="canvas"></canvas>
     <div class="msg" id="msg">Starting the camera…</div>
   </div>
+
+  <label class="cam-row">Camera <select id="camera" disabled><option>Starting…</option></select></label>
 
   <div class="meter-row" title="How hard you're tapping. Cross the yellow line to click.">
     <span id="meterLabel">Tap</span> <div class="meter" id="meter"><i></i><b></b></div>

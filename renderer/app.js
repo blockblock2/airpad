@@ -396,13 +396,70 @@ async function makeTracker() {
   catch { return await HandLandmarker.createFromOptions(files, opts("CPU")); }
 }
 
+// ---------- choosing the camera ----------
+// Virtual cameras (OBS and friends) show a blank or old picture when their app is
+// closed, so AirPad skips them unless you pick one yourself.
+const VIRTUAL = /obs|virtual|snap camera|manycam|xsplit|mmhmm|ndi|droidcam virtual|e2esoft/i;
+async function cameras() {
+  try { return (await navigator.mediaDevices.enumerateDevices()).filter((d) => d.kind === "videoinput"); } catch { return []; }
+}
+async function pickCamera() {
+  const list = await cameras();
+  const saved = list.find((d) => d.deviceId === settings.cameraId) || list.find((d) => settings.cameraLabel && d.label === settings.cameraLabel);
+  if (saved) return saved.deviceId;
+  const real = list.filter((d) => !VIRTUAL.test(d.label));
+  const builtIn = real.find((d) => /facetime|built-in|integrated|internal/i.test(d.label));
+  return (builtIn || real[0] || list[0] || {}).deviceId;
+}
+async function fillCameraList() {
+  const list = await cameras(), sel = $("camera");
+  const current = $("video").srcObject && $("video").srcObject.getVideoTracks()[0];
+  const currentId = current && current.getSettings().deviceId;
+  sel.innerHTML = "";
+  list.forEach((d, i) => {
+    const o = document.createElement("option");
+    o.value = d.deviceId;
+    o.textContent = (d.label || "Camera " + (i + 1)) + (VIRTUAL.test(d.label) ? " (virtual)" : "");
+    o.selected = d.deviceId === currentId;
+    sel.appendChild(o);
+  });
+  sel.disabled = list.length < 2;
+}
+async function openCamera(deviceId) {
+  const video = $("video");
+  const old = video.srcObject;
+  if (old) old.getTracks().forEach((t) => t.stop());
+  const base = { width: 640, height: 480, frameRate: { ideal: 60 } };
+  let stream;
+  try { stream = await navigator.mediaDevices.getUserMedia({ video: deviceId ? { ...base, deviceId: { exact: deviceId } } : base, audio: false }); }
+  catch (e) { if (!deviceId) throw e; stream = await navigator.mediaDevices.getUserMedia({ video: base, audio: false }); } // that camera is gone: use any
+  video.srcObject = stream;
+  await video.play();
+  return stream.getVideoTracks()[0];
+}
+$("camera").addEventListener("change", async () => {
+  const sel = $("camera");
+  try {
+    const track = await openCamera(sel.value);
+    settings.cameraId = track.getSettings().deviceId; settings.cameraLabel = track.label; save();
+    for (const e of gesture.lost()) apply(e);
+  } catch { $("msg").textContent = "Couldn't open that camera. It may be in use by another app."; }
+  fillCameraList();
+});
+try { navigator.mediaDevices.addEventListener("devicechange", fillCameraList); } catch {}
+
 async function start() {
   const video = $("video");
   try {
-    video.srcObject = await navigator.mediaDevices.getUserMedia({ video: { width: 640, height: 480, frameRate: { ideal: 60 } }, audio: false });
-    await video.play();
+    // First open any camera (this asks permission, which reveals camera names), then switch to the right one.
+    let track = await openCamera(settings.cameraId || undefined);
+    const want = await pickCamera();
+    if (want && track.getSettings().deviceId !== want) track = await openCamera(want);
+    fillCameraList();
   } catch (e) {
-    $("msg").textContent = "AirPad can't use the camera. Allow it in System Settings → Privacy & Security → Camera, then reopen AirPad.";
+    $("msg").textContent = WIN
+      ? "AirPad can't use the camera. Check Settings → Privacy & security → Camera (and that no other app is using it), then reopen AirPad."
+      : "AirPad can't use the camera. Allow it in System Settings → Privacy & Security → Camera, then reopen AirPad.";
     showStatus("No camera"); return;
   }
   $("msg").textContent = "Loading hand tracking… (first time downloads about 8 MB)";
