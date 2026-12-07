@@ -1,0 +1,9 @@
+{
+  "name": "airfit",
+  "title": "AirFit",
+  "version": "1.0.0",
+  "description": "Exercise with your webcam: full-body tracking counts squats, jumping jacks, arm raises, high knees, push-ups and times your plank.",
+  "main": "start.cjs",
+  "icon": "icon.png",
+  "dmg": true
+}

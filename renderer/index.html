@@ -1,0 +1,110 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>AirFit</title>
+<style>
+  :root { --bg: #0f1117; --panel: #181c26; --card: #1f2431; --line: #2b3040; --text: #eef0f6; --dim: #8d93a6;
+    --go: #46d39a; --accent: #ffd23f; --warn: #ff8a5b; }
+  * { box-sizing: border-box; }
+  html, body { margin: 0; height: 100%; background: var(--bg); color: var(--text);
+    font: 14px/1.4 -apple-system, BlinkMacSystemFont, "Segoe UI", "Helvetica Neue", sans-serif; -webkit-user-select: none; user-select: none; }
+  body { display: grid; grid-template-columns: 1fr 340px; height: 100vh; }
+  button { font: inherit; cursor: pointer; border: 0; border-radius: 10px; color: var(--text); }
+
+  /* camera side */
+  .stage { position: relative; overflow: hidden; background: #07080c; }
+  video, canvas.skel { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; transform: scaleX(-1); }
+  video { opacity: .7; }
+  .msg { position: absolute; inset: 0; display: grid; place-items: center; text-align: center; padding: 40px; color: var(--dim); font-size: 16px; }
+  .big { position: absolute; left: 28px; top: 20px; text-shadow: 0 2px 12px rgba(0,0,0,.6); }
+  .big .n { font-size: 120px; font-weight: 800; line-height: 1; font-variant-numeric: tabular-nums; }
+  .big .of { font-size: 34px; color: var(--dim); font-weight: 700; }
+  .big .what { font-size: 22px; font-weight: 700; margin-top: 4px; }
+  .ring { position: absolute; right: 28px; top: 24px; width: 120px; height: 120px; }
+  .tip { position: absolute; left: 50%; bottom: 26px; transform: translateX(-50%); background: rgba(15,17,23,.85);
+    border: 1px solid var(--line); border-radius: 14px; padding: 12px 20px; font-size: 18px; font-weight: 600; max-width: 80%; text-align: center;
+    opacity: 0; transition: opacity .3s; }
+  .tip.show { opacity: 1; }
+  .tip.warn { border-color: var(--warn); color: #ffd0bd; }
+  .tip.good { border-color: var(--go); color: #c8f5e2; }
+  .overlay { position: absolute; inset: 0; display: none; place-items: center; background: rgba(10,12,18,.78); text-align: center; }
+  .overlay.show { display: grid; }
+  .overlay h2 { font-size: 44px; margin: 0 0 6px; }
+  .overlay .count { font-size: 140px; font-weight: 800; color: var(--accent); line-height: 1; }
+  .overlay p { color: var(--dim); font-size: 18px; margin: 6px 0; }
+  .flash { animation: flash .35s ease-out; }
+  @keyframes flash { from { transform: scale(1.18); color: var(--go); } to { transform: scale(1); } }
+
+  /* side panel */
+  aside { background: var(--panel); border-left: 1px solid var(--line); padding: 16px; display: flex; flex-direction: column; gap: 12px; overflow-y: auto; }
+  header { display: flex; align-items: center; gap: 8px; }
+  h1 { font-size: 22px; margin: 0; flex: 1; } h1 span { color: var(--go); }
+  .pill { font-size: 11px; font-weight: 700; padding: 3px 9px; border-radius: 99px; background: var(--line); color: var(--dim); }
+  .pill.go { background: rgba(70,211,154,.15); color: var(--go); } .pill.warn { background: rgba(255,138,91,.15); color: var(--warn); }
+  .label { font-size: 11px; font-weight: 700; color: var(--dim); text-transform: uppercase; letter-spacing: .6px; }
+  .exs { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
+  .ex { background: var(--card); padding: 10px; text-align: left; display: grid; grid-template-columns: 30px 1fr; align-items: center; gap: 2px 8px; border: 1px solid transparent; }
+  .ex .i { font-size: 24px; grid-row: span 2; }
+  .ex b { font-size: 13px; } .ex small { color: var(--dim); font-size: 11px; }
+  .ex.on { border-color: var(--go); background: #1f2b2a; }
+  #quick { background: var(--go); color: #062016; font-weight: 800; padding: 12px; font-size: 15px; }
+  #quick.stop { background: var(--warn); color: #2a0f00; }
+  .card { background: var(--card); border-radius: 12px; padding: 12px; display: grid; gap: 8px; }
+  .how { color: #c5c9d6; font-size: 13px; }
+  .targets { display: flex; gap: 6px; }
+  .targets button { flex: 1; background: var(--bg); padding: 7px 0; font-weight: 700; color: var(--dim); }
+  .targets button.on { background: var(--line); color: var(--text); }
+  .row { display: flex; gap: 8px; } .row button { flex: 1; background: var(--line); padding: 8px; font-weight: 600; }
+  label.check { display: flex; align-items: center; gap: 8px; color: var(--dim); font-size: 13px; }
+  input[type=checkbox] { accent-color: var(--go); }
+  select { font: inherit; color: var(--text); background: var(--bg); border: 1px solid var(--line); border-radius: 8px; padding: 6px 8px; width: 100%; }
+  .today { display: grid; grid-template-columns: 1fr auto; gap: 4px 10px; font-size: 13px; }
+  .today .t { color: var(--dim); } .today .v { font-weight: 700; text-align: right; font-variant-numeric: tabular-nums; }
+  .streak { font-weight: 700; color: var(--accent); }
+</style>
+</head>
+<body>
+  <main class="stage" id="stage">
+    <video id="video" playsinline muted></video>
+    <canvas class="skel" id="canvas"></canvas>
+    <div class="msg" id="msg">Starting the camera…</div>
+    <div class="big" id="big"><div><span class="n" id="count">0</span><span class="of" id="of"></span></div><div class="what" id="what"></div></div>
+    <svg class="ring" viewBox="0 0 120 120" id="ring"><circle cx="60" cy="60" r="52" fill="none" stroke="#2b3040" stroke-width="10"/>
+      <circle id="ringFill" cx="60" cy="60" r="52" fill="none" stroke="#46d39a" stroke-width="10" stroke-linecap="round" stroke-dasharray="326.7" stroke-dashoffset="326.7" transform="rotate(-90 60 60)"/></svg>
+    <div class="tip" id="tip"></div>
+    <div class="overlay" id="overlay"><div><h2 id="ovTitle"></h2><div class="count" id="ovCount"></div><p id="ovText"></p></div></div>
+  </main>
+
+  <aside>
+    <header><h1>Air<span>Fit</span></h1><div class="pill" id="status">Starting…</div></header>
+
+    <button id="quick">▶ Quick workout · 5 exercises</button>
+
+    <div class="label">Exercises</div>
+    <div class="exs" id="exs"></div>
+
+    <div class="card">
+      <div class="how" id="how"></div>
+      <div class="targets" id="targets"></div>
+      <div class="row"><button id="reset">Reset count</button></div>
+    </div>
+
+    <div class="card">
+      <div class="label">Today <span class="streak" id="streak"></span></div>
+      <div class="today" id="today"></div>
+    </div>
+
+    <div class="card">
+      <label class="check"><input type="checkbox" id="voice"> Count out loud</label>
+      <label class="check"><input type="checkbox" id="sound"> Beep on each rep</label>
+      <div class="label">Camera</div>
+      <select id="camera" disabled><option>Starting…</option></select>
+    </div>
+  </aside>
+
+  <script src="coach.js"></script>
+  <script type="module" src="app.js"></script>
+</body>
+</html>
