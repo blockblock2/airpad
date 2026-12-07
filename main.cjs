@@ -7,9 +7,10 @@ const fs = require("node:fs");
 const { pathToFileURL } = require("node:url");
 
 const MODEL_URL = "https://storage.googleapis.com/mediapipe-models/hand_landmarker/hand_landmarker/float16/1/hand_landmarker.task";
-const isMac = process.platform === "darwin";
+const isMac = process.platform === "darwin", isWin = process.platform === "win32";
 
 app.setName("AirPad");
+if (isWin) app.setAppUserModelId("com.blockblock2.airpad"); // Windows shows "AirPad", not "Electron"
 // Only one AirPad at a time: opening it again just shows the camera window.
 if (!app.requestSingleInstanceLock()) { app.quit(); process.exit(0); }
 app.on("second-instance", () => showWindow());
@@ -32,7 +33,7 @@ let ui = { enabled: true, status: "Starting…", onTop: true };
 // Main way: AirPad posts mouse events itself (so macOS checks AirPad's own permission).
 let native = null, nativeError = "";
 function loadNative() {
-  if (!isMac) return;
+  if (!isMac && !isWin) return;
   try { native = require("./mouse-native.cjs").load(screen); }
   catch (e) { native = null; nativeError = e.message; console.error("[mouse] native failed, using helper:", e.message); }
 }
@@ -80,7 +81,8 @@ function cursor() {
 const wait = (ms) => new Promise((r) => setTimeout(r, ms));
 // Really tries to move the mouse a little and checks that it moved.
 async function mouseCheck() {
-  if (!isMac) return { ok: false, reason: "AirPad only works on a Mac." };
+  if (!isMac && !isWin) return { ok: false, reason: "AirPad works on Mac and Windows." };
+  if (!native && isWin) return { ok: false, reason: "AirPad couldn't load its mouse control: " + nativeError };
   if (native) {
     let allowed = false;
     try { allowed = native.allowed(); } catch {}
@@ -142,13 +144,13 @@ function createWindow() {
   win = new BrowserWindow({
     width: 340, height: 580, minWidth: 300, minHeight: 460,
     title: "AirPad", alwaysOnTop: true, acceptFirstMouse: true, resizable: true, fullscreenable: false,
-    backgroundColor: "#14161c",
+    backgroundColor: "#14161c", icon: path.join(__dirname, "icon.png"), autoHideMenuBar: true,
     webPreferences: {
       preload: path.join(__dirname, "preload.cjs"),
       backgroundThrottling: false, contextIsolation: true, sandbox: true,
     },
   });
-  win.setVisibleOnAllWorkspaces(true, { visibleOnFullScreen: true });
+  if (isMac) win.setVisibleOnAllWorkspaces(true, { visibleOnFullScreen: true });
   win.loadURL("app://airpad/renderer/index.html");
   // Closing the window just hides it; AirPad keeps working from the menu bar.
   win.on("close", (e) => { if (!quitting) { e.preventDefault(); win.hide(); updateTray(); } });
@@ -163,8 +165,14 @@ function showWindow() {
 }
 function updateTray() {
   if (!tray) return;
-  const img = nativeImage.createFromPath(path.join(__dirname, "tray", ui.enabled ? "trayOnTemplate.png" : "trayOffTemplate.png"));
-  img.setTemplateImage(true);
+  let img;
+  if (isMac) {
+    img = nativeImage.createFromPath(path.join(__dirname, "tray", ui.enabled ? "trayOnTemplate.png" : "trayOffTemplate.png"));
+    img.setTemplateImage(true); // black/white that follows the menu bar's look
+  } else {
+    // Windows/Linux: the coloured app icon (faded when off), so it shows on dark and light taskbars
+    img = nativeImage.createFromPath(path.join(__dirname, ui.enabled ? "icon.png" : "tray/trayOff.png")).resize({ width: 16, height: 16, quality: "best" });
+  }
   tray.setImage(img);
   tray.setToolTip("AirPad — " + ui.status);
   const visible = !!(win && win.isVisible());
@@ -175,7 +183,7 @@ function updateTray() {
     { label: visible ? "Hide Camera Window" : "Show Camera Window", click: () => (visible ? win.hide() : showWindow()) },
     { label: "Keep Window on Top", type: "checkbox", checked: ui.onTop, click: (m) => win && win.webContents.send("on-top", m.checked) },
     { type: "separator" },
-    { label: "Quit AirPad", accelerator: "Command+Q", click: () => app.quit() },
+    { label: "Quit AirPad", accelerator: isMac ? "Command+Q" : undefined, click: () => app.quit() },
   ]));
 }
 
@@ -200,6 +208,7 @@ app.whenReady().then(async () => {
   if (isMac && app.dock) app.dock.hide(); // a menu bar app: no Dock icon
   tray = new Tray(nativeImage.createEmpty());
   updateTray();
+  if (!isMac) tray.on("click", () => (win && win.isVisible() ? win.hide() : showWindow())); // Windows: left-click opens it
   createWindow();
 
   globalShortcut.register("Control+Alt+A", () => { if (win) win.webContents.send("toggle"); });
@@ -227,7 +236,7 @@ ipcMain.on("down", () => mouse("down"));
 ipcMain.on("up", () => mouse("up"));
 ipcMain.handle("mouse-check", () => mouseCheck());
 ipcMain.handle("status", () => ({
-  mac: isMac,
+  mac: isMac, win: isWin,
   accessibility: isMac ? systemPreferences.isTrustedAccessibilityClient(false) : false,
 }));
 ipcMain.handle("ask-access", () => {

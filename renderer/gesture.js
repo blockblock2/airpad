@@ -49,7 +49,7 @@
 
     function reset() {
       fx = new OneEuro(2.5, 12); fy = new OneEuro(2.5, 12);
-      ax = new OneEuro(1.5, 6); ay = new OneEuro(1.5, 6);
+      ax = new OneEuro(2.5, 20); ay = new OneEuro(2.5, 20);
       prev = null; size = null; base = null; remX = 0; remY = 0;
       state = "idle"; pressStart = 0; lastLow = 0; freezeUntil = 0; waitRelease = false;
     }
@@ -147,6 +147,9 @@
       // a higher Reach (speed) makes that part smaller, so less hand movement covers the screen.
       var still = state === "pressing" || t < freezeUntil;
       var kx = ax.filter(1 - lm[INDEX_KNUCKLE].x, t), ky = ay.filter(lm[INDEX_KNUCKLE].y, t); // mirrored
+      // look slightly ahead (about 1 frame) to make up for the camera's delay
+      var LEAD = 0.035;
+      kx += Math.max(-0.05, Math.min(0.05, ax.dx * LEAD)); ky += Math.max(-0.05, Math.min(0.05, ay.dx * LEAD));
       var half = Math.max(0.15, 0.5 - 0.03 * opts.speed);
       out.pos = {
         u: Math.min(1, Math.max(0, (kx - (0.5 - half)) / (2 * half))),

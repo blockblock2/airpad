@@ -2,6 +2,12 @@
 import { FilesetResolver, HandLandmarker } from "../node_modules/@mediapipe/tasks-vision/vision_bundle.mjs";
 
 const $ = (id) => document.getElementById(id);
+const WIN = navigator.userAgent.includes("Windows");
+if (WIN) { // Windows wording
+  document.querySelectorAll("kbd").forEach((k) => { if (k.textContent === "⌃⌥A") k.textContent = "Ctrl+Alt+A"; });
+  $("access").querySelector("div").innerHTML = "<b>AirPad can't move your mouse.</b> Something on this PC is blocking it. Try quitting AirPad (right-click its icon near the clock → Quit AirPad) and opening it again.";
+  $("grant").style.display = "none";
+}
 const bridge = window.airpad || { // lets the page open in a normal browser for testing
   move() {}, moveTo() {}, clickTest: async () => false, click() {}, down() {}, up() {}, setOnTop() {}, onToggle() {}, onOnTop() {}, state() {},
   status: async () => ({ mac: false }), askAccess: async () => true,
@@ -89,18 +95,23 @@ function report() {
   const k = JSON.stringify(s);
   if (k !== lastState) { lastState = k; bridge.state(s); }
 }
+let shown = "";
 function showStatus(text) {
-  queueMicrotask(report);
-  const el = $("status");
-  el.className = "pill";
   if (text) fatal = text;
-  if (fatal) { el.textContent = fatal; el.classList.add("warn"); return; }
-  if (calib) { el.textContent = "Calibrating"; el.classList.add("go"); }
-  else if (!enabled) el.textContent = "Off";
-  else if (mouseOk === false) { el.textContent = "Mouse blocked"; el.classList.add("warn"); }
-  else if (gesture.state() === "dragging") { el.textContent = "Dragging"; el.classList.add("go"); }
-  else if (handSeen) { el.textContent = "Tracking"; el.classList.add("go"); }
-  else el.textContent = "Show your hand";
+  let label, cls = "";
+  if (fatal) { label = fatal; cls = "warn"; }
+  else if (calib) { label = "Calibrating"; cls = "go"; }
+  else if (!enabled) label = "Off";
+  else if (mouseOk === false) { label = "Mouse blocked"; cls = "warn"; }
+  else if (gesture.state() === "dragging") { label = "Dragging"; cls = "go"; }
+  else if (handSeen) { label = "Tracking"; cls = "go"; }
+  else label = "Show your hand";
+  if (label + cls === shown) return; // nothing changed: don't touch the page
+  shown = label + cls;
+  const el = $("status");
+  el.className = "pill" + (cls ? " " + cls : "");
+  el.textContent = label;
+  report();
 }
 
 // ---------- mouse ----------
@@ -160,7 +171,7 @@ function startCalib() {
       await new Promise((res) => setTimeout(res, 300));
       if (!calib || calib.step !== "mouse") return;
     }
-    const help = `<p>In <b>System Settings → Privacy &amp; Security</b>, turn on <b>AirPad</b> under <b>System &amp; App Protection Override</b> (choose <b>At Any Time</b>, and allow <b>all apps</b> if it asks which apps), and also under <b>Accessibility</b>. Then quit AirPad from the menu bar and open it again.</p>`;
+    const help = WIN ? `<p>Quit AirPad (right-click its icon near the clock → <b>Quit AirPad</b>) and open it again. If it still fails, some apps that run "as administrator" can't be clicked by normal apps — that's a Windows rule.</p>` : `<p>In <b>System Settings → Privacy &amp; Security</b>, turn on <b>AirPad</b> under <b>System &amp; App Protection Override</b> (choose <b>At Any Time</b>, and allow <b>all apps</b> if it asks which apps), and also under <b>Accessibility</b>. Then quit AirPad from the menu bar and open it again.</p>`;
     const next = settings.clickMode === "pinch" ? tryStep : restStep;
     if (r.ok && clicked) {
       calibView(`<h2>1 · Mouse check <span class="ok">✓</span></h2><p>AirPad can move <b>and click</b> your mouse.</p>`, [["Cancel", endCalib, "ghost"], ["Next", next]]);
@@ -263,8 +274,9 @@ const BONES = [[0,1],[1,2],[2,3],[3,4],[0,5],[5,6],[6,7],[7,8],[5,9],[9,10],[10,
   [9,13],[13,14],[14,15],[15,16],[13,17],[0,17],[17,18],[18,19],[19,20]];
 const canvas = $("canvas"), ctx = canvas.getContext("2d");
 function draw(lm, pressing) {
-  const w = canvas.width = canvas.clientWidth * devicePixelRatio;
-  const h = canvas.height = canvas.clientHeight * devicePixelRatio;
+  if (document.hidden) return; // window hidden: skip drawing, tracking keeps going
+  const w = Math.round(canvas.clientWidth * devicePixelRatio), h = Math.round(canvas.clientHeight * devicePixelRatio);
+  if (canvas.width !== w || canvas.height !== h) { canvas.width = w; canvas.height = h; } // resizing every frame is slow
   ctx.clearRect(0, 0, w, h);
   if (!lm) return;
   // match the video's object-fit: cover
@@ -295,7 +307,7 @@ async function makeTracker() {
 async function start() {
   const video = $("video");
   try {
-    video.srcObject = await navigator.mediaDevices.getUserMedia({ video: { width: 640, height: 480, frameRate: { ideal: 30 } }, audio: false });
+    video.srcObject = await navigator.mediaDevices.getUserMedia({ video: { width: 640, height: 480, frameRate: { ideal: 60 } }, audio: false });
     await video.play();
   } catch (e) {
     $("msg").textContent = "AirPad can't use the camera. Allow it in System Settings → Privacy & Security → Camera, then reopen AirPad.";
@@ -313,7 +325,7 @@ async function start() {
 
   let lastFrame = -1;
   const meter = $("meter"), fill = meter.querySelector("i");
-  const tick = () => {
+  const frame = () => {
     if (video.readyState >= 2 && video.currentTime !== lastFrame) {
       lastFrame = video.currentTime;
       const now = performance.now();
@@ -339,9 +351,15 @@ async function start() {
       draw(lm && (enabled || calib) ? lm : null, gesture.state() !== "idle");
       showStatus();
     }
-    setTimeout(tick, 8); // timers keep running when the window is in the background
   };
-  tick();
+  // Run on each new camera frame as soon as it arrives; the timer is a backup for
+  // when the window is hidden (frame callbacks can pause then, timers don't).
+  if (video.requestVideoFrameCallback) {
+    const onFrame = () => { frame(); video.requestVideoFrameCallback(onFrame); };
+    video.requestVideoFrameCallback(onFrame);
+  }
+  const backup = () => { frame(); setTimeout(backup, 10); };
+  backup();
 }
 // The tap meter shows the latest finger movement against the click line, in every mode.
 let meterNow = 0;
