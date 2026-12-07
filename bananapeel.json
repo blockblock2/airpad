@@ -1,0 +1,11 @@
+{
+  "name": "airpad-arcade",
+  "title": "AirPad Arcade",
+  "version": "1.0.0",
+  "description": "Four games made for AirPad: play with your hand (or a mouse) — Bubble Pop, Banana Catch, Slice and Steady Hand.",
+  "main": "index.html",
+  "icon": "icon.png",
+  "width": 1100,
+  "height": 760,
+  "dmg": true
+}

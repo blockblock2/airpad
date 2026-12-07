@@ -1,0 +1,464 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>AirPad Arcade</title>
+<style>
+  html, body { margin: 0; height: 100%; background: #0f1117; overflow: hidden; }
+  canvas { display: block; width: 100vw; height: 100vh; cursor: none; touch-action: none; }
+</style>
+</head>
+<body>
+<canvas id="c"></canvas>
+<script>
+// AirPad Arcade — games made for AirPad (your hand is the mouse), and fine with a real mouse.
+// Every button can be pressed by holding the cursor on it, so you never *have* to click.
+"use strict";
+const cv = document.getElementById("c"), ctx = cv.getContext("2d");
+let W = 0, H = 0, S = 1, DPR = 1;
+function resize() {
+  DPR = window.devicePixelRatio || 1;
+  W = window.innerWidth; H = window.innerHeight; S = Math.min(W, H) / 720;
+  cv.width = Math.round(W * DPR); cv.height = Math.round(H * DPR);
+  ctx.setTransform(DPR, 0, 0, DPR, 0, 0);
+}
+window.addEventListener("resize", resize); resize();
+
+const C = { bg: "#0f1117", panel: "#1b1f2a", line: "#2b3040", text: "#eef0f6", dim: "#8d93a6", accent: "#ffd23f", go: "#46d39a", bad: "#ff6b5b", blue: "#5bc0ff" };
+const FONT = '-apple-system, BlinkMacSystemFont, "Segoe UI", "Helvetica Neue", sans-serif';
+const EMOJI = '"Apple Color Emoji", "Segoe UI Emoji", "Noto Color Emoji", sans-serif';
+const rand = (a, b) => a + Math.random() * (b - a);
+const clamp = (v, a, b) => Math.max(a, Math.min(b, v));
+
+// ---------- input ----------
+const mouse = { x: -999, y: -999, px: -999, py: -999, speed: 0, seen: false, trail: [] };
+let clickQueue = [];
+cv.addEventListener("pointermove", (e) => { mouse.x = e.clientX; mouse.y = e.clientY; mouse.seen = true; });
+cv.addEventListener("pointerdown", (e) => { mouse.x = e.clientX; mouse.y = e.clientY; mouse.seen = true; clickQueue.push({ x: e.clientX, y: e.clientY }); audio(); });
+window.addEventListener("keydown", (e) => { if (e.key === "Escape" && scene !== menu) go(menu); });
+
+// ---------- sound (tiny beeps, made on the fly) ----------
+let AC = null;
+function audio() { if (!AC) try { AC = new (window.AudioContext || window.webkitAudioContext)(); } catch {} }
+function beep(freq, dur = 0.08, type = "sine", vol = 0.12, slide = 0) {
+  if (!AC) return;
+  try {
+    const o = AC.createOscillator(), g = AC.createGain(), t = AC.currentTime;
+    o.type = type; o.frequency.setValueAtTime(freq, t);
+    if (slide) o.frequency.exponentialRampToValueAtTime(Math.max(40, freq + slide), t + dur);
+    g.gain.setValueAtTime(vol, t); g.gain.exponentialRampToValueAtTime(0.0001, t + dur);
+    o.connect(g).connect(AC.destination); o.start(t); o.stop(t + dur + 0.02);
+  } catch {}
+}
+
+// ---------- best scores ----------
+const store = {
+  get(k) { try { return JSON.parse(localStorage.getItem("arcade:" + k)); } catch { return null; } },
+  set(k, v) { try { localStorage.setItem("arcade:" + k, JSON.stringify(v)); } catch {} },
+};
+
+// ---------- drawing helpers ----------
+function rr(x, y, w, h, r) { ctx.beginPath(); ctx.roundRect ? ctx.roundRect(x, y, w, h, r) : ctx.rect(x, y, w, h); }
+function text(t, x, y, size, color = C.text, align = "center", weight = 700, font = FONT) {
+  ctx.font = `${weight} ${size}px ${font}`; ctx.fillStyle = color; ctx.textAlign = align; ctx.textBaseline = "middle"; ctx.fillText(t, x, y);
+}
+function emoji(e, x, y, size, rot = 0) {
+  ctx.save(); ctx.translate(x, y); if (rot) ctx.rotate(rot);
+  ctx.font = `${size}px ${EMOJI}`; ctx.textAlign = "center"; ctx.textBaseline = "middle"; ctx.fillText(e, 0, size * 0.06);
+  ctx.restore();
+}
+let particles = [];
+function burst(x, y, color, n = 14, speed = 260) {
+  for (let i = 0; i < n; i++) {
+    const a = rand(0, Math.PI * 2), v = rand(0.3, 1) * speed * S;
+    particles.push({ x, y, vx: Math.cos(a) * v, vy: Math.sin(a) * v, life: rand(0.4, 0.8), max: 0.8, r: rand(3, 7) * S, color });
+  }
+}
+function popups(dt) {
+  particles = particles.filter((p) => (p.life -= dt) > 0);
+  for (const p of particles) {
+    p.x += p.vx * dt; p.y += p.vy * dt; p.vy += 500 * S * dt;
+    ctx.globalAlpha = clamp(p.life / p.max, 0, 1); ctx.fillStyle = p.color;
+    ctx.beginPath(); ctx.arc(p.x, p.y, p.r, 0, 7); ctx.fill();
+  }
+  ctx.globalAlpha = 1;
+  floats = floats.filter((f) => (f.life -= dt) > 0);
+  for (const f of floats) { f.y -= 50 * S * dt; ctx.globalAlpha = clamp(f.life, 0, 1); text(f.t, f.x, f.y, 26 * S, f.color); }
+  ctx.globalAlpha = 1;
+}
+let floats = [];
+const floatText = (t, x, y, color = C.accent) => floats.push({ t, x, y, color, life: 1 });
+
+// ---------- buttons you can click OR hold the cursor on ----------
+const DWELL = 1.1; // seconds of holding still on a button to press it
+function button(b, dt) {
+  const hover = mouse.x >= b.x && mouse.x <= b.x + b.w && mouse.y >= b.y && mouse.y <= b.y + b.h;
+  b.dwell = hover ? (b.dwell || 0) + dt : 0;
+  rr(b.x, b.y, b.w, b.h, 18 * S); ctx.fillStyle = hover ? "#252a38" : C.panel; ctx.fill();
+  ctx.lineWidth = 2; ctx.strokeStyle = hover ? C.accent : C.line; ctx.stroke();
+  if (b.draw) b.draw(b, hover); else text(b.label, b.x + b.w / 2, b.y + b.h / 2, 26 * S, hover ? C.accent : C.text);
+  let pressed = false;
+  for (const c of clickQueue) if (c.x >= b.x && c.x <= b.x + b.w && c.y >= b.y && c.y <= b.y + b.h) pressed = true;
+  if (b.dwell >= DWELL) pressed = true;
+  if (hover && b.dwell > 0.15 && !pressed) { // the dwell ring fills up around the cursor
+    ctx.strokeStyle = C.accent; ctx.lineWidth = 4 * S; ctx.beginPath();
+    ctx.arc(mouse.x, mouse.y, 26 * S, -Math.PI / 2, -Math.PI / 2 + (b.dwell / DWELL) * Math.PI * 2); ctx.stroke();
+  }
+  if (pressed) { b.dwell = 0; beep(660, 0.07, "triangle"); b.on(); return true; }
+  return false;
+}
+
+// ---------- scenes ----------
+let scene = null;
+function go(s, arg) { scene = s; particles = []; floats = []; clickQueue = []; s.enter && s.enter(arg); }
+
+const GAMES = [
+  { id: "bubbles", name: "Bubble Pop", icon: "🫧", tip: "Tap bubbles before they float away. Small ones score more.", best: "points", scene: () => bubbles },
+  { id: "catch", name: "Banana Catch", icon: "🍌", tip: "Move the basket. Catch bananas, dodge rocks. No tapping!", best: "points", scene: () => catcher },
+  { id: "slice", name: "Slice", icon: "🍉", tip: "Swipe fast through fruit. Don't hit the bombs.", best: "points", scene: () => slicer },
+  { id: "steady", name: "Steady Hand", icon: "🎯", tip: "Guide the dot through the tunnel without touching the walls.", best: "time", scene: () => steady },
+];
+
+const menu = {
+  enter() { this.buttons = null; },
+  update(dt) {
+    text("AirPad Arcade", W / 2, H * 0.12, 54 * S, C.accent, "center", 800);
+    text("Play with your hand (AirPad on, Follow hand) — or a mouse", W / 2, H * 0.12 + 46 * S, 19 * S, C.dim, "center", 500);
+    const cw = Math.min(380 * S, (W - 90 * S) / 2), ch = 200 * S, gap = 26 * S;
+    const x0 = W / 2 - cw - gap / 2, y0 = H * 0.12 + 90 * S;
+    GAMES.forEach((g, i) => {
+      g.btn = g.btn || { on: () => go(g.scene()) };
+      Object.assign(g.btn, { x: x0 + (i % 2) * (cw + gap), y: y0 + Math.floor(i / 2) * (ch + gap), w: cw, h: ch });
+      g.btn.draw = (b, hover) => {
+        emoji(g.icon, b.x + 62 * S, b.y + b.h / 2 - 10 * S, 64 * S);
+        text(g.name, b.x + 118 * S, b.y + 50 * S, 30 * S, hover ? C.accent : C.text, "left", 800);
+        wrap(g.tip, b.x + 118 * S, b.y + 88 * S, b.w - 136 * S, 17 * S, C.dim);
+        const best = store.get(g.id);
+        text(best == null ? "Not played yet" : g.best === "time" ? `Best: ${best.toFixed(1)} s` : `Best: ${best}`, b.x + 118 * S, b.y + b.h - 30 * S, 18 * S, C.go, "left", 700);
+      };
+      button(g.btn, dt);
+    });
+    text("Tip: tap a card, or just hold the cursor on it  ·  Esc goes back here", W / 2, H - 30 * S, 16 * S, C.dim, "center", 500);
+  },
+};
+function wrap(t, x, y, maxW, size, color) {
+  ctx.font = `500 ${size}px ${FONT}`;
+  let line = "", yy = y;
+  for (const w of t.split(" ")) {
+    const test = line ? line + " " + w : w;
+    if (ctx.measureText(test).width > maxW && line) { text(line, x, yy, size, color, "left", 500); line = w; yy += size * 1.35; }
+    else line = test;
+  }
+  if (line) text(line, x, yy, size, color, "left", 500);
+}
+
+// shared top bar
+function hud(left, right) {
+  text(left, 28 * S, 34 * S, 26 * S, C.text, "left", 800);
+  text(right, W - 28 * S, 34 * S, 26 * S, C.text, "right", 800);
+}
+function countdown(s, dt) { // 3-2-1 before a game starts
+  s.cd -= dt;
+  if (s.cd > 0) { text(Math.ceil(s.cd), W / 2, H / 2, 120 * S, C.accent, "center", 800); return true; }
+  return false;
+}
+
+// ---------- game over ----------
+const over = {
+  enter(r) {
+    this.r = r;
+    const g = GAMES.find((x) => x.id === r.id), best = store.get(r.id);
+    const better = best == null || (g.best === "time" ? r.score < best : r.score > best);
+    if (better && r.ok !== false) store.set(r.id, r.score);
+    this.isBest = better && r.ok !== false; this.g = g;
+    this.again = { label: "Play again", on: () => go(g.scene()) };
+    this.back = { label: "Games", on: () => go(menu) };
+    if (this.isBest) beep(520, 0.12, "triangle", 0.12, 400);
+  },
+  update(dt) {
+    const g = this.g, r = this.r;
+    emoji(g.icon, W / 2, H * 0.22, 80 * S);
+    text(r.title || "Game over", W / 2, H * 0.36, 48 * S, C.text, "center", 800);
+    text(g.best === "time" ? (r.ok === false ? "—" : `${r.score.toFixed(1)} s`) : String(r.score), W / 2, H * 0.47, 72 * S, C.accent, "center", 800);
+    text(this.isBest ? "New best! 🎉" : (store.get(g.id) != null ? `Best: ${g.best === "time" ? store.get(g.id).toFixed(1) + " s" : store.get(g.id)}` : ""), W / 2, H * 0.56, 24 * S, this.isBest ? C.go : C.dim);
+    const bw = 230 * S, bh = 78 * S;
+    Object.assign(this.again, { x: W / 2 - bw - 12 * S, y: H * 0.66, w: bw, h: bh });
+    Object.assign(this.back, { x: W / 2 + 12 * S, y: H * 0.66, w: bw, h: bh });
+    button(this.again, dt) || button(this.back, dt);
+  },
+};
+
+// ---------- 1. Bubble Pop ----------
+const bubbles = {
+  enter() { this.list = []; this.t = 60; this.score = 0; this.spawn = 0; this.cd = 3; this.combo = 0; this.lastPop = -9; },
+  update(dt) {
+    hud(`🫧 ${this.score}`, `⏱ ${Math.ceil(this.t)}`);
+    const started = !countdown(this, dt);
+    if (started) {
+      this.t -= dt;
+      this.spawn -= dt;
+      const rate = 0.55 - 0.25 * (1 - this.t / 60);
+      if (this.spawn <= 0) {
+        this.spawn = rate;
+        const gold = Math.random() < 0.06, r = (gold ? 34 : rand(28, 72)) * S;
+        const bx = rand(r + 20, W - r - 20);
+        this.list.push({ bx, x: bx, y: H + r, r, vy: -rand(70, 150) * S * (1 + 0.6 * (1 - this.t / 60)), w: rand(0, 6), gold });
+      }
+      for (const c of clickQueue) {
+        let hit = null;
+        for (const b of this.list) if (Math.hypot(c.x - b.x, c.y - b.y) < b.r + 14 * S && (!hit || b.r < hit.r)) hit = b;
+        if (hit) {
+          const pts = hit.gold ? 50 : hit.r < 40 * S ? 30 : hit.r < 55 * S ? 20 : 10;
+          const now = 60 - this.t; this.combo = now - this.lastPop < 1.2 ? this.combo + 1 : 1; this.lastPop = now;
+          const total = pts * Math.min(3, this.combo);
+          this.score += total; floatText("+" + total + (this.combo > 1 ? ` ×${Math.min(3, this.combo)}` : ""), hit.x, hit.y, hit.gold ? C.accent : C.blue);
+          burst(hit.x, hit.y, hit.gold ? C.accent : C.blue, 16); beep(500 + (70 - hit.r / S) * 10, 0.09, "sine", 0.14, 300);
+          this.list.splice(this.list.indexOf(hit), 1);
+        } else { this.combo = 0; beep(140, 0.06, "square", 0.05); }
+      }
+      if (this.t <= 0) return go(over, { id: "bubbles", score: this.score, title: "Time's up!" });
+    }
+    this.list = this.list.filter((b) => b.y > -b.r);
+    for (const b of this.list) {
+      b.y += b.vy * dt; b.w += dt * 2;
+      const x = b.x = b.bx + Math.sin(b.w) * 10 * S; // drawn spot = hit spot
+      const g = ctx.createRadialGradient(x - b.r * 0.35, b.y - b.r * 0.35, b.r * 0.1, x, b.y, b.r);
+      g.addColorStop(0, b.gold ? "rgba(255,240,170,.95)" : "rgba(220,245,255,.9)");
+      g.addColorStop(0.6, b.gold ? "rgba(255,210,63,.45)" : "rgba(91,192,255,.25)");
+      g.addColorStop(1, b.gold ? "rgba(255,190,40,.8)" : "rgba(91,192,255,.6)");
+      ctx.fillStyle = g; ctx.beginPath(); ctx.arc(x, b.y, b.r, 0, 7); ctx.fill();
+      ctx.strokeStyle = b.gold ? "rgba(255,220,120,.9)" : "rgba(200,235,255,.7)"; ctx.lineWidth = 2; ctx.stroke();
+    }
+    if (!started) text("Tap the bubbles!", W / 2, H / 2 + 90 * S, 26 * S, C.dim, "center", 600);
+  },
+};
+
+// ---------- 2. Banana Catch ----------
+const catcher = {
+  enter() { this.items = []; this.score = 0; this.lives = 3; this.t = 0; this.spawn = 0; this.bx = W / 2; this.cd = 3; this.flash = 0; },
+  update(dt) {
+    hud(`🍌 ${this.score}`, "❤️".repeat(this.lives) + "🖤".repeat(3 - this.lives));
+    const started = !countdown(this, dt);
+    const bw = 150 * S, by = H - 70 * S;
+    if (mouse.seen) this.bx += (clamp(mouse.x, bw / 2, W - bw / 2) - this.bx) * Math.min(1, dt * 18);
+    if (started) {
+      this.t += dt; this.spawn -= dt;
+      const level = 1 + this.t / 25;
+      if (this.spawn <= 0) {
+        this.spawn = Math.max(0.35, 0.95 / level);
+        const roll = Math.random(), rockChance = Math.min(0.32, 0.12 + this.t / 300);
+        const kind = roll < 0.04 ? "gold" : roll < 0.04 + rockChance ? "rock" : "banana";
+        this.items.push({ x: rand(40 * S, W - 40 * S), y: -40 * S, vy: rand(170, 250) * S * level, kind, rot: rand(0, 6), vr: rand(-3, 3) });
+      }
+      for (const it of this.items) {
+        it.y += it.vy * dt; it.rot += it.vr * dt;
+        if (!it.done && it.y > by - 30 * S && it.y < by + 20 * S && Math.abs(it.x - this.bx) < bw / 2 + 10 * S) {
+          it.done = true;
+          if (it.kind === "rock") { this.lives--; this.flash = 0.3; burst(it.x, it.y, C.bad, 18); beep(110, 0.25, "sawtooth", 0.12, -60); }
+          else { const p = it.kind === "gold" ? 5 : 1; this.score += p; floatText("+" + p, it.x, by - 40 * S); burst(it.x, by - 10 * S, C.accent, 10, 180); beep(it.kind === "gold" ? 880 : 620, 0.08, "triangle", 0.12, 200); }
+        }
+      }
+      this.items = this.items.filter((it) => !it.done && it.y < H + 50 * S);
+      if (this.lives <= 0) return go(over, { id: "catch", score: this.score });
+    }
+    for (const it of this.items) emoji(it.kind === "rock" ? "🪨" : it.kind === "gold" ? "🌟" : "🍌", it.x, it.y, (it.kind === "gold" ? 50 : 56) * S, it.rot);
+    // basket
+    ctx.fillStyle = "#8a5a2b"; rr(this.bx - bw / 2, by - 18 * S, bw, 46 * S, 14 * S); ctx.fill();
+    ctx.strokeStyle = "#c58a4d"; ctx.lineWidth = 4 * S; ctx.stroke();
+    for (let i = 1; i < 5; i++) { ctx.beginPath(); ctx.moveTo(this.bx - bw / 2 + (bw * i) / 5, by - 16 * S); ctx.lineTo(this.bx - bw / 2 + (bw * i) / 5, by + 26 * S); ctx.stroke(); }
+    if (this.flash > 0) { this.flash -= dt; ctx.fillStyle = `rgba(255,80,60,${this.flash})`; ctx.fillRect(0, 0, W, H); }
+    if (!started) text("Move left and right to catch bananas — no tapping", W / 2, H / 2 + 90 * S, 24 * S, C.dim, "center", 600);
+  },
+};
+
+// ---------- 3. Slice ----------
+const FRUITS = ["🍉", "🍊", "🍎", "🍍", "🥝", "🍋", "🍑"];
+const slicer = {
+  enter() { this.items = []; this.halves = []; this.score = 0; this.lives = 3; this.t = 0; this.spawn = 0.5; this.cd = 3; this.comboT = 0; this.combo = 0; mouse.trail = []; },
+  update(dt) {
+    hud(`🍉 ${this.score}`, "❤️".repeat(this.lives) + "🖤".repeat(3 - this.lives));
+    const started = !countdown(this, dt);
+    const g = 900 * S;
+    // the blade: your recent path, and how fast it's moving
+    mouse.trail.push({ x: mouse.x, y: mouse.y, t: performance.now() });
+    mouse.trail = mouse.trail.filter((p) => performance.now() - p.t < 160);
+    if (started) {
+      this.t += dt; this.spawn -= dt;
+      if (this.spawn <= 0) {
+        this.spawn = Math.max(0.55, 1.3 - this.t / 60);
+        const n = Math.random() < Math.min(0.5, this.t / 80) ? 2 : 1;
+        for (let i = 0; i < n; i++) {
+          const x = rand(W * 0.2, W * 0.8), bomb = Math.random() < Math.min(0.22, 0.08 + this.t / 400);
+          this.items.push({ x, y: H + 50 * S, vx: (W / 2 - x) * rand(0.3, 0.8) / 1.2, vy: -rand(Math.sqrt(2 * g * H * 0.55), Math.sqrt(2 * g * H * 0.85)), r: 44 * S, bomb, e: bomb ? "💣" : FRUITS[Math.floor(rand(0, FRUITS.length))], rot: 0, vr: rand(-4, 4) });
+        }
+      }
+      const tr = mouse.trail, n = tr.length;
+      if (n >= 2) {
+        const a = tr[n - 2], b = tr[n - 1], dtm = Math.max(1, b.t - a.t) / 1000;
+        const fast = Math.hypot(b.x - a.x, b.y - a.y) / dtm > 700 * S;
+        if (fast) for (const it of this.items) {
+          if (it.cut || !segHitsCircle(a, b, it, it.r)) continue;
+          it.cut = true;
+          if (it.bomb) { burst(it.x, it.y, C.bad, 40, 420); beep(80, 0.5, "sawtooth", 0.2, -40); this.lives = 0; break; }
+          this.comboT = 0.3; this.combo++;
+          this.score += 1; burst(it.x, it.y, "#ff9f43", 12, 240); beep(420 + this.combo * 60, 0.07, "triangle", 0.12, 300);
+          const ang = Math.atan2(b.y - a.y, b.x - a.x) + Math.PI / 2;
+          for (const s of [-1, 1]) this.halves.push({ ...it, vx: it.vx + Math.cos(ang) * 160 * s * S, vy: it.vy * 0.4 + Math.sin(ang) * 160 * s * S, side: s, life: 1.2 });
+        }
+      }
+      if (this.comboT > 0 && (this.comboT -= dt) <= 0) { if (this.combo >= 3) { this.score += this.combo; floatText(`Combo +${this.combo}!`, W / 2, H * 0.3); beep(900, 0.15, "triangle", 0.12, 300); } this.combo = 0; }
+      for (const it of this.items) {
+        it.x += it.vx * dt; it.y += it.vy * dt; it.vy += g * dt; it.rot += it.vr * dt;
+        if (!it.cut && !it.bomb && it.vy > 0 && it.y > H + 40 * S) { it.cut = true; this.lives--; beep(160, 0.2, "square", 0.08, -60); floatText("Missed!", clamp(it.x, 60, W - 60), H - 60 * S, C.bad); }
+      }
+      this.items = this.items.filter((it) => !it.cut && it.y < H + 60 * S);
+      if (this.lives <= 0) return go(over, { id: "slice", score: this.score });
+    }
+    for (const it of this.items) emoji(it.e, it.x, it.y, 80 * S, it.rot);
+    this.halves = this.halves.filter((h) => (h.life -= dt) > 0);
+    for (const h of this.halves) {
+      h.x += h.vx * dt; h.y += h.vy * dt; h.vy += g * dt; h.rot += h.vr * dt;
+      ctx.save(); ctx.beginPath(); ctx.translate(h.x, h.y); ctx.rotate(h.rot);
+      ctx.rect(h.side < 0 ? -60 * S : 0, -60 * S, 60 * S, 120 * S); ctx.clip();
+      ctx.globalAlpha = clamp(h.life, 0, 1); emoji(h.e, 0, 0, 80 * S); ctx.restore(); ctx.globalAlpha = 1;
+    }
+    // blade trail
+    const tr = mouse.trail;
+    for (let i = 1; i < tr.length; i++) {
+      ctx.strokeStyle = `rgba(255,255,255,${i / tr.length})`; ctx.lineWidth = (i / tr.length) * 10 * S; ctx.lineCap = "round";
+      ctx.beginPath(); ctx.moveTo(tr[i - 1].x, tr[i - 1].y); ctx.lineTo(tr[i].x, tr[i].y); ctx.stroke();
+    }
+    if (!started) text("Swipe fast through fruit — avoid the 💣", W / 2, H / 2 + 90 * S, 26 * S, C.dim, "center", 600);
+  },
+};
+function segHitsCircle(a, b, c, r) {
+  const dx = b.x - a.x, dy = b.y - a.y, l2 = dx * dx + dy * dy || 1;
+  const t = clamp(((c.x - a.x) * dx + (c.y - a.y) * dy) / l2, 0, 1);
+  return Math.hypot(a.x + t * dx - c.x, a.y + t * dy - c.y) < r;
+}
+
+// ---------- 4. Steady Hand ----------
+// A winding tunnel. Hold the cursor on the start to begin, then follow it to the
+// flag without touching the walls. Touch a wall = back to the last checkpoint.
+const steady = {
+  enter() { this.level = 0; this.total = 0; this.makeLevel(); },
+  makeLevel() {
+    const widths = [86, 66, 50];
+    this.width = widths[this.level] * S;
+    const pts = [], n = 6 + this.level * 2, m = 80 * S;
+    for (let i = 0; i <= n; i++) pts.push({ x: m + (i / n) * (W - 2 * m), y: i === 0 || i === n ? H / 2 : rand(H * 0.22, H * 0.85) });
+    this.path = smooth(pts, 12);
+    this.len = [0];
+    for (let i = 1; i < this.path.length; i++) this.len.push(this.len[i - 1] + Math.hypot(this.path[i].x - this.path[i - 1].x, this.path[i].y - this.path[i - 1].y));
+    this.total_len = this.len[this.len.length - 1];
+    this.state = "ready"; this.hold = 0; this.progress = 0; this.check = 0; this.t = 0; this.shake = 0;
+  },
+  where(p) { // closest spot on the tunnel: distance from the middle line, and how far along it is
+    let best = { d: Infinity, s: 0 };
+    for (let i = 1; i < this.path.length; i++) {
+      const a = this.path[i - 1], b = this.path[i], dx = b.x - a.x, dy = b.y - a.y, l2 = dx * dx + dy * dy || 1;
+      const t = clamp(((p.x - a.x) * dx + (p.y - a.y) * dy) / l2, 0, 1);
+      const d = Math.hypot(a.x + t * dx - p.x, a.y + t * dy - p.y);
+      if (d < best.d) best = { d, s: this.len[i - 1] + t * Math.sqrt(l2) };
+    }
+    return best;
+  },
+  pointAt(s) {
+    for (let i = 1; i < this.path.length; i++) if (this.len[i] >= s) {
+      const a = this.path[i - 1], b = this.path[i], t = (s - this.len[i - 1]) / (this.len[i] - this.len[i - 1] || 1);
+      return { x: a.x + (b.x - a.x) * t, y: a.y + (b.y - a.y) * t };
+    }
+    return this.path[this.path.length - 1];
+  },
+  update(dt) {
+    hud(`🎯 Level ${this.level + 1} of 3`, `⏱ ${(this.total + this.t).toFixed(1)} s`);
+    const shake = this.shake > 0 ? (this.shake -= dt, rand(-6, 6) * S) : 0;
+    ctx.save(); ctx.translate(shake, 0);
+    // tunnel
+    ctx.lineCap = "round"; ctx.lineJoin = "round";
+    const line = () => { ctx.beginPath(); this.path.forEach((p, i) => (i ? ctx.lineTo(p.x, p.y) : ctx.moveTo(p.x, p.y))); };
+    line(); ctx.strokeStyle = C.line; ctx.lineWidth = this.width + 10 * S; ctx.stroke();
+    line(); ctx.strokeStyle = "#171b25"; ctx.lineWidth = this.width; ctx.stroke();
+    // done part
+    if (this.progress > 0) {
+      ctx.beginPath(); let first = true;
+      for (let i = 0; i < this.path.length && this.len[i] <= this.progress; i++) { const p = this.path[i]; first ? ctx.moveTo(p.x, p.y) : ctx.lineTo(p.x, p.y); first = false; }
+      const e = this.pointAt(this.progress); ctx.lineTo(e.x, e.y);
+      ctx.strokeStyle = "rgba(70,211,154,.35)"; ctx.lineWidth = this.width * 0.5; ctx.stroke();
+    }
+    // checkpoints + finish
+    for (let k = 1; k < 4; k++) { const p = this.pointAt((this.total_len * k) / 4); ctx.fillStyle = this.check >= k ? C.go : C.line; ctx.beginPath(); ctx.arc(p.x, p.y, 7 * S, 0, 7); ctx.fill(); }
+    const start = this.pointAt(this.check * this.total_len / 4), end = this.path[this.path.length - 1]; // start = last checkpoint
+    emoji("🏁", end.x, end.y, 44 * S);
+    ctx.restore();
+
+    const here = this.where(mouse);
+    if (this.state === "ready") {
+      if (this.check > 0) text("Back to the last checkpoint", W / 2, 80 * S, 20 * S, C.bad, "center", 600);
+      const on = Math.hypot(mouse.x - start.x, mouse.y - start.y) < this.width / 2;
+      this.hold = on ? this.hold + dt : 0;
+      ctx.fillStyle = on ? C.go : C.accent; ctx.beginPath(); ctx.arc(start.x, start.y, this.width / 2 - 4 * S, 0, 7); ctx.fill();
+      ctx.strokeStyle = C.text; ctx.lineWidth = 4 * S; ctx.beginPath(); ctx.arc(start.x, start.y, this.width / 2 + 6 * S, -Math.PI / 2, -Math.PI / 2 + Math.min(1, this.hold / 0.8) * Math.PI * 2); ctx.stroke();
+      text("Hold the cursor on the yellow circle to start", W / 2, H - 40 * S, 22 * S, C.dim, "center", 600);
+      if (this.hold > 0.8) { this.state = "go"; this.progress = this.check * this.total_len / 4; beep(700, 0.1, "triangle"); }
+    } else if (this.state === "go") {
+      this.t += dt;
+      if (here.d > this.width / 2 - 4 * S || here.s > this.progress + 120 * S) { // touched a wall (or skipped ahead)
+        this.state = "ready"; this.hold = 0; this.shake = 0.3; beep(120, 0.25, "sawtooth", 0.14, -50); burst(mouse.x, mouse.y, C.bad, 14);
+      } else {
+        this.progress = Math.max(this.progress, here.s);
+        const k = Math.floor((this.progress / this.total_len) * 4);
+        if (k > this.check && k < 4) { this.check = k; beep(880, 0.08, "triangle"); floatText("Checkpoint!", mouse.x, mouse.y - 40 * S, C.go); }
+        if (this.progress > this.total_len - this.width / 2) {
+          this.total += this.t; burst(end.x, end.y, C.accent, 30, 320); beep(660, 0.2, "triangle", 0.14, 400);
+          if (++this.level >= 3) return go(over, { id: "steady", score: this.total, title: "You made it!" });
+          this.makeLevel();
+        }
+      }
+    }
+  },
+};
+// rounded curve through points
+function smooth(pts, steps) {
+  const out = [];
+  for (let i = 0; i < pts.length - 1; i++) {
+    const p0 = pts[Math.max(0, i - 1)], p1 = pts[i], p2 = pts[i + 1], p3 = pts[Math.min(pts.length - 1, i + 2)];
+    for (let k = 0; k < steps; k++) {
+      const t = k / steps, t2 = t * t, t3 = t2 * t;
+      out.push({
+        x: 0.5 * (2 * p1.x + (-p0.x + p2.x) * t + (2 * p0.x - 5 * p1.x + 4 * p2.x - p3.x) * t2 + (-p0.x + 3 * p1.x - 3 * p2.x + p3.x) * t3),
+        y: 0.5 * (2 * p1.y + (-p0.y + p2.y) * t + (2 * p0.y - 5 * p1.y + 4 * p2.y - p3.y) * t2 + (-p0.y + 3 * p1.y - 3 * p2.y + p3.y) * t3),
+      });
+    }
+  }
+  out.push(pts[pts.length - 1]);
+  return out;
+}
+
+// ---------- back button (top centre, hold or tap) ----------
+const backBtn = { label: "← Games", on: () => go(menu) };
+
+// ---------- main loop ----------
+let last = performance.now();
+function frame(now) {
+  const dt = Math.min(0.05, (now - last) / 1000); last = now;
+  ctx.fillStyle = C.bg; ctx.fillRect(0, 0, W, H);
+  scene.update(dt);
+  if (scene !== menu && scene !== over) { Object.assign(backBtn, { x: W / 2 - 80 * S, y: 12 * S, w: 160 * S, h: 46 * S }); ctx.globalAlpha = 0.8; button(backBtn, dt); ctx.globalAlpha = 1; }
+  popups(dt);
+  // cursor ring (the real cursor is hidden over the games)
+  if (mouse.seen) {
+    ctx.strokeStyle = C.accent; ctx.lineWidth = 3 * S; ctx.beginPath(); ctx.arc(mouse.x, mouse.y, 14 * S, 0, 7); ctx.stroke();
+    ctx.fillStyle = C.accent; ctx.beginPath(); ctx.arc(mouse.x, mouse.y, 4 * S, 0, 7); ctx.fill();
+  }
+  clickQueue = [];
+  requestAnimationFrame(frame);
+}
+go(menu);
+requestAnimationFrame(frame);
+// for automated tests
+window.__arcade = { go: (id) => go(id === "menu" ? menu : GAMES.find((g) => g.id === id).scene()), get scene() { return scene; }, games: { bubbles, catcher, slicer, steady, over } };
+</script>
+</body>
+</html>
