@@ -29,6 +29,56 @@ protocol.registerSchemesAsPrivileged([{
 let win = null, helper = null, quitting = false, tray = null;
 let ui = { enabled: true, status: "Starting…", onTop: true };
 
+// ---------- keyboard shortcuts (chosen in AirPad's window) ----------
+let keys = { toggle: "Control+Alt+A", stop: "Control+Alt+S" };
+function emergencyStop() {
+  ui.enabled = false;            // block moves right away, before the window even hears about it
+  mouse("up");                    // let go of any drag
+  if (win) win.webContents.send("stop");
+  updateTray();
+}
+function registerKeys(next) {
+  globalShortcut.unregisterAll();
+  const ok = {};
+  const add = (name, fn) => {
+    const acc = next[name];
+    if (!acc) { ok[name] = true; return; }
+    try { ok[name] = globalShortcut.register(acc, fn); } catch { ok[name] = false; }
+  };
+  add("toggle", () => { if (win) win.webContents.send("toggle"); });
+  add("stop", emergencyStop);
+  keys = next;
+  updateTray();
+  return ok; // false = macOS/Windows or another app already uses that shortcut
+}
+
+// ---------- pause while you use the real mouse ----------
+// AirPad remembers where it last put the cursor. If the cursor is somewhere else,
+// you moved the real mouse/trackpad: AirPad pauses until it's been still for a moment.
+let pauseOnMouse = true, paused = false, expect = null, lastReal = null, quietSince = 0;
+const RESUME_MS = 1500;
+function watchRealMouse() {
+  setInterval(() => {
+    if (!native) return;
+    const p = screen.getCursorScreenPoint();
+    const now = Date.now();
+    if (!pauseOnMouse || !ui.enabled) { expect = p; lastReal = p; if (paused) setPaused(false); return; }
+    if (!paused) {
+      if (expect && Math.hypot(p.x - expect.x, p.y - expect.y) > 6) { setPaused(true); quietSince = now; lastReal = p; }
+      else if (!expect) expect = p;
+    } else {
+      if (lastReal && Math.hypot(p.x - lastReal.x, p.y - lastReal.y) > 1) quietSince = now; // still moving it
+      lastReal = p;
+      if (now - quietSince > RESUME_MS) { expect = p; setPaused(false); }
+    }
+  }, 50);
+}
+function setPaused(on) {
+  paused = on;
+  if (on) mouse("up");
+  if (win) win.webContents.send("paused", on);
+}
+
 // ---------- mouse ----------
 // Main way: AirPad posts mouse events itself (so macOS checks AirPad's own permission).
 let native = null, nativeError = "";
@@ -37,7 +87,18 @@ function loadNative() {
   try { native = require("./mouse-native.cjs").load(screen); }
   catch (e) { native = null; nativeError = e.message; console.error("[mouse] native failed, using helper:", e.message); }
 }
+// The renderer's moves and clicks are ignored while AirPad is off, stopped, or
+// paused because you're using the real mouse.
+function fromHand(action, ...args) {
+  if (!ui.enabled || paused) return;
+  mouse(action, ...args);
+}
 function mouse(action, ...args) {
+  if (native && (action === "move" || action === "moveTo")) {
+    if (native.busy()) return;
+    try { const to = native[action](...args); if (to) expect = { x: to.x, y: to.y }; } catch (e) { nativeError = e.message; }
+    return;
+  }
   if (native) {
     // while a click is pressed (35 ms), don't move — the click must land where it started
     if ((action === "move" || action === "moveTo") && native.busy()) return;
@@ -142,7 +203,7 @@ function modelFile() {
 
 function createWindow() {
   win = new BrowserWindow({
-    width: 340, height: 580, minWidth: 300, minHeight: 460,
+    width: 340, height: 640, minWidth: 300, minHeight: 460,
     title: "AirPad", alwaysOnTop: true, acceptFirstMouse: true, resizable: true, fullscreenable: false,
     backgroundColor: "#14161c", icon: path.join(__dirname, "icon.png"), autoHideMenuBar: true,
     webPreferences: {
@@ -179,7 +240,8 @@ function updateTray() {
   tray.setContextMenu(Menu.buildFromTemplate([
     { label: "AirPad: " + ui.status, enabled: false },
     { type: "separator" },
-    { label: ui.enabled ? "Turn Off" : "Turn On", accelerator: "Control+Alt+A", click: () => win && win.webContents.send("toggle") },
+    { label: ui.enabled ? "Turn Off" : "Turn On", accelerator: keys.toggle || undefined, click: () => win && win.webContents.send("toggle") },
+    { label: "Emergency Stop", accelerator: keys.stop || undefined, enabled: ui.enabled, click: emergencyStop },
     { label: visible ? "Hide Camera Window" : "Show Camera Window", click: () => (visible ? win.hide() : showWindow()) },
     { label: "Keep Window on Top", type: "checkbox", checked: ui.onTop, click: (m) => win && win.webContents.send("on-top", m.checked) },
     { type: "separator" },
@@ -211,14 +273,18 @@ app.whenReady().then(async () => {
   if (!isMac) tray.on("click", () => (win && win.isVisible() ? win.hide() : showWindow())); // Windows: left-click opens it
   createWindow();
 
-  globalShortcut.register("Control+Alt+A", () => { if (win) win.webContents.send("toggle"); });
+  registerKeys(keys); // the window sends your own choices once it loads
+  watchRealMouse();
 });
 
-ipcMain.on("move", (e, dx, dy) => mouse("move", dx | 0, dy | 0));
+ipcMain.on("move", (e, dx, dy) => fromHand("move", dx | 0, dy | 0));
+ipcMain.handle("set-keys", (e, next) => registerKeys({ toggle: String(next.toggle || ""), stop: String(next.stop || "") }));
+ipcMain.on("pause-keys", () => globalShortcut.unregisterAll()); // while you're picking new keys
+ipcMain.on("set-pause-on-mouse", (e, on) => { pauseOnMouse = !!on; if (!on && paused) setPaused(false); });
 // Follow hand: u, v are 0..1 across the main screen
 ipcMain.on("move-to", (e, u, v) => {
   const b = screen.getPrimaryDisplay().bounds;
-  mouse("moveTo", b.x + Math.min(1, Math.max(0, u)) * (b.width - 1), b.y + Math.min(1, Math.max(0, v)) * (b.height - 1));
+  fromHand("moveTo", b.x + Math.min(1, Math.max(0, u)) * (b.width - 1), b.y + Math.min(1, Math.max(0, v)) * (b.height - 1));
 });
 // Click test: really clicks a spot in AirPad's own window (x, y in the window), then puts the cursor back.
 ipcMain.handle("click-test", async (e, x, y) => {
@@ -231,9 +297,9 @@ ipcMain.handle("click-test", async (e, x, y) => {
   if (back) mouse("moveTo", back.x, back.y);
   return true;
 });
-ipcMain.on("click", (e, n) => mouse("click", Math.max(1, Math.min(3, n | 0))));
-ipcMain.on("down", () => mouse("down"));
-ipcMain.on("up", () => mouse("up"));
+ipcMain.on("click", (e, n) => fromHand("click", Math.max(1, Math.min(3, n | 0))));
+ipcMain.on("down", () => fromHand("down"));
+ipcMain.on("up", () => mouse("up")); // letting go is always allowed
 ipcMain.handle("mouse-check", () => mouseCheck());
 ipcMain.handle("status", () => ({
   mac: isMac, win: isWin,

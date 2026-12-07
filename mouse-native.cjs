@@ -44,12 +44,16 @@ function load(screen) {
     allowed: () => CGPreflightPostEventAccess(),
     ask: () => CGRequestPostEventAccess(),
     where,
+    // move/moveTo return where the cursor ends up (used to notice your real mouse)
     move(dx, dy) {
-      const p = where();
-      post(buttonDown ? DRAGGED : MOVED, clamp(p.x + dx, p.y + dy));
+      const p = where(), to = clamp(p.x + dx, p.y + dy);
+      post(buttonDown ? DRAGGED : MOVED, to);
+      return to;
     },
     moveTo(x, y) {
-      post(buttonDown ? DRAGGED : MOVED, clamp(x, y));
+      const to = clamp(x, y);
+      post(buttonDown ? DRAGGED : MOVED, to);
+      return to;
     },
     // Press, wait a moment, let go — like a real click. (Pressing and letting go
     // at the same instant gets ignored by some apps.)
@@ -99,14 +103,15 @@ function loadWindows(screen) {
     const c = clampTo(screen, x, y);
     const p = screen.dipToScreenPoint({ x: c.x, y: c.y });
     SetCursorPos(Math.round(p.x), Math.round(p.y));
+    return c;
   }
   return {
     kind: "native",
     allowed: () => true, // Windows doesn't ask
     ask: () => true,
     where,
-    move(dx, dy) { const p = where(); setPos(p.x + dx, p.y + dy); },
-    moveTo(x, y) { setPos(x, y); },
+    move(dx, dy) { const p = where(); return setPos(p.x + dx, p.y + dy); },
+    moveTo(x, y) { return setPos(x, y); },
     // Windows works out double-clicks from two clicks close together, so n isn't needed.
     click() {
       if (buttonDown) { mouse_event(LEFTUP, 0, 0, 0, 0); buttonDown = false; }

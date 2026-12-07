@@ -8,7 +8,10 @@ Turn the air in front of your webcam into a mouse — on **Mac** and **Windows**
 - **Tap twice quickly** → double-click
 - **Tap and hold, then move** → drag (straighten your finger to drop)
 - **Take your hand away** → like lifting off a trackpad; put it back anywhere and the cursor doesn't jump
+- **Emergency stop** — **⌃⌥S** on Mac / **Ctrl+Alt+S** on Windows: AirPad stops right away and lets go of any drag
 - **⌃⌥A** on Mac / **Ctrl+Alt+A** on Windows turns AirPad on and off from anywhere
+- You can change both shortcuts in AirPad's window: click the shortcut and press the keys you want
+- **Pause while I use the real mouse** (on by default): touch your mouse or trackpad and AirPad steps aside; it comes back 1.5 seconds after you stop
 - **Menu bar icon** (top right): filled = on, outline = off. Click it to turn AirPad on/off, show or hide the camera window, or quit. Closing the camera window keeps AirPad running up there.
 
 ## Install

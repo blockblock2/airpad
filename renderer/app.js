@@ -4,11 +4,11 @@ import { FilesetResolver, HandLandmarker } from "../node_modules/@mediapipe/task
 const $ = (id) => document.getElementById(id);
 const WIN = navigator.userAgent.includes("Windows");
 if (WIN) { // Windows wording
-  document.querySelectorAll("kbd").forEach((k) => { if (k.textContent === "⌃⌥A") k.textContent = "Ctrl+Alt+A"; });
   $("access").querySelector("div").innerHTML = "<b>AirPad can't move your mouse.</b> Something on this PC is blocking it. Try quitting AirPad (right-click its icon near the clock → Quit AirPad) and opening it again.";
   $("grant").style.display = "none";
 }
 const bridge = window.airpad || { // lets the page open in a normal browser for testing
+  setKeys: async () => ({ toggle: true, stop: true }), pauseKeys() {}, setPauseOnMouse() {}, onStop() {}, onPaused() {},
   move() {}, moveTo() {}, clickTest: async () => false, click() {}, down() {}, up() {}, setOnTop() {}, onToggle() {}, onOnTop() {}, state() {},
   status: async () => ({ mac: false }), askAccess: async () => true,
   mouseCheck: async () => ({ ok: false, reason: "Not running inside AirPad (browser preview)." }),
@@ -16,7 +16,8 @@ const bridge = window.airpad || { // lets the page open in a normal browser for 
 
 // ---------- settings (remembered between launches) ----------
 const saved = (() => { try { return JSON.parse(localStorage.getItem("airpad") || "{}"); } catch { return {}; } })();
-const settings = { speed: 5, tapSensitivity: 5, tapThreshold: 0, clickMode: "tap", moveMode: "follow", onTop: true, ...saved };
+const settings = { speed: 5, tapSensitivity: 5, tapThreshold: 0, clickMode: "tap", moveMode: "follow", onTop: true,
+  pauseOnMouse: true, keys: { toggle: "Control+Alt+A", stop: "Control+Alt+S" }, ...saved };
 const save = () => { try { localStorage.setItem("airpad", JSON.stringify(settings)); } catch {} };
 // v2 measures taps by 3D finger bend, so old calibrations don't fit: calibrate again.
 if (settings.calibVersion !== 2) { settings.calibVersion = 2; settings.tapThreshold = 0; settings.offeredCalib = false; save(); }
@@ -74,6 +75,91 @@ function setEnabled(on) {
 $("toggle").addEventListener("click", () => setEnabled(!enabled));
 bridge.onToggle(() => setEnabled(!enabled));
 
+// ---------- keyboard shortcuts you choose ----------
+const MAC = !WIN && navigator.userAgent.includes("Mac");
+function keyLabel(acc) {
+  if (!acc) return "None";
+  const parts = acc.split("+");
+  if (MAC) {
+    const sym = { Control: "⌃", Alt: "⌥", Shift: "⇧", Command: "⌘" };
+    return parts.map((p) => sym[p] || p).join("");
+  }
+  return parts.map((p) => (p === "Control" ? "Ctrl" : p === "Super" ? "Win" : p)).join("+");
+}
+const CODE_KEYS = { Space: "Space", Enter: "Return", Tab: "Tab", Escape: "Escape", Backspace: "Backspace", Delete: "Delete",
+  ArrowUp: "Up", ArrowDown: "Down", ArrowLeft: "Left", ArrowRight: "Right", Home: "Home", End: "End", PageUp: "PageUp", PageDown: "PageDown",
+  Minus: "-", Equal: "=", BracketLeft: "[", BracketRight: "]", Semicolon: ";", Quote: "'", Comma: ",", Period: ".", Slash: "/", Backslash: "\\", Backquote: "`" };
+function accelFrom(e) {
+  let key = null;
+  if (/^Key[A-Z]$/.test(e.code)) key = e.code.slice(3);
+  else if (/^Digit\d$/.test(e.code)) key = e.code.slice(5);
+  else if (/^F\d{1,2}$/.test(e.code)) key = e.code;
+  else key = CODE_KEYS[e.code] || null;
+  if (!key) return null; // a modifier on its own: keep waiting
+  const mods = [];
+  if (e.ctrlKey) mods.push("Control");
+  if (e.altKey) mods.push("Alt");
+  if (e.shiftKey) mods.push("Shift");
+  if (e.metaKey) mods.push(MAC ? "Command" : "Super");
+  return [...mods, key].join("+");
+}
+function showKeys(msg, bad) {
+  for (const b of document.querySelectorAll(".keybtn")) if (!b.classList.contains("rec")) b.textContent = keyLabel(settings.keys[b.dataset.key]);
+  $("hintStop").textContent = keyLabel(settings.keys.stop);
+  $("hintToggle").textContent = keyLabel(settings.keys.toggle);
+  if (msg !== undefined) { $("keyMsg").textContent = msg; $("keyMsg").classList.toggle("bad", !!bad); }
+}
+async function applyKeys() {
+  const ok = await bridge.setKeys(settings.keys);
+  const taken = Object.keys(ok).filter((k) => !ok[k]).map((k) => (k === "stop" ? "Emergency stop" : "On / off"));
+  showKeys(taken.length ? `${taken.join(" and ")}: that shortcut is already used by something else. Pick another.` : "", taken.length > 0);
+}
+let recording = null;
+function stopRecording() {
+  if (!recording) return;
+  recording.classList.remove("rec"); recording = null;
+  window.removeEventListener("keydown", onRecordKey, true);
+  applyKeys();
+}
+function onRecordKey(e) {
+  e.preventDefault(); e.stopPropagation();
+  const acc = accelFrom(e);
+  if (!acc) return;
+  const name = recording.dataset.key;
+  const hasMod = acc.includes("+");
+  if (!hasMod && !/^F\d/.test(acc) && acc !== "Escape") { showKeys("Use at least one of " + (MAC ? "⌃ ⌥ ⇧ ⌘" : "Ctrl, Alt, Shift") + " with that key.", true); return; }
+  const other = name === "stop" ? "toggle" : "stop";
+  if (settings.keys[other] === acc) { showKeys("That's already your other AirPad shortcut.", true); return; }
+  settings.keys = { ...settings.keys, [name]: acc }; save();
+  showKeys(acc === "Escape" ? "Note: Escape won't work normally in other apps while AirPad is running." : "");
+  stopRecording();
+}
+for (const b of document.querySelectorAll(".keybtn")) b.addEventListener("click", () => {
+  if (recording === b) { stopRecording(); return; } // click again to cancel
+  stopRecording();
+  recording = b; b.classList.add("rec"); b.textContent = "Press keys…";
+  showKeys("Press the keys you want together. Click the button again to cancel.");
+  bridge.pauseKeys(); // so pressing the old shortcut doesn't fire while picking
+  window.addEventListener("keydown", onRecordKey, true);
+});
+showKeys(); applyKeys();
+
+// Emergency stop (from the shortcut or the menu bar)
+let stoppedAt = 0;
+bridge.onStop(() => { stoppedAt = performance.now(); setEnabled(false); });
+
+// Pause while you use the real mouse
+let mousePaused = false, resumeAnchor = null;
+$("pauseMouse").checked = settings.pauseOnMouse;
+bridge.setPauseOnMouse(settings.pauseOnMouse);
+$("pauseMouse").addEventListener("change", () => { settings.pauseOnMouse = $("pauseMouse").checked; bridge.setPauseOnMouse(settings.pauseOnMouse); save(); });
+bridge.onPaused((on) => {
+  mousePaused = on;
+  if (on) for (const e of gesture.lost()) apply(e);
+  else resumeAnchor = "next"; // Follow hand: wait until your hand moves before taking the cursor back
+  showStatus();
+});
+
 // ---------- can AirPad really move the mouse? (tries it, instead of trusting macOS's answer) ----------
 async function checkMouse() {
   $("recheck").disabled = true; $("recheck").textContent = "Checking…";
@@ -101,7 +187,8 @@ function showStatus(text) {
   let label, cls = "";
   if (fatal) { label = fatal; cls = "warn"; }
   else if (calib) { label = "Calibrating"; cls = "go"; }
-  else if (!enabled) label = "Off";
+  else if (!enabled) label = performance.now() - stoppedAt < 4000 ? "Stopped" : "Off";
+  else if (mousePaused) { label = "Paused · you're using the mouse"; cls = "pause"; }
   else if (mouseOk === false) { label = "Mouse blocked"; cls = "warn"; }
   else if (gesture.state() === "dragging") { label = "Dragging"; cls = "go"; }
   else if (handSeen) { label = "Tracking"; cls = "go"; }
@@ -118,7 +205,12 @@ function showStatus(text) {
 let lastPos = null;
 function sendMove(r) {
   if (settings.moveMode === "follow") {
-    if (r.hold || !r.pos) return;
+    if (r.hold || !r.pos || mousePaused) return;
+    if (resumeAnchor === "next") resumeAnchor = { ...r.pos };
+    if (resumeAnchor) {
+      if (Math.hypot(r.pos.u - resumeAnchor.u, r.pos.v - resumeAnchor.v) < 0.03) return;
+      resumeAnchor = null;
+    }
     // skip tiny changes (< about 1 pixel) so a still hand means a still cursor
     if (lastPos && Math.abs(r.pos.u - lastPos.u) < 0.0007 && Math.abs(r.pos.v - lastPos.v) < 0.0007) return false;
     lastPos = r.pos; bridge.moveTo(r.pos.u, r.pos.v); return true;

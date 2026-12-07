@@ -89,6 +89,12 @@
   .flash.pop { animation: pop .9s ease-out; }
   @keyframes pop { 0% { opacity: 1; transform: scale(1.25); } 70% { opacity: 1; transform: scale(1); } 100% { opacity: 0; } }
 
+  .keyrow { display: flex; align-items: center; justify-content: space-between; color: var(--dim); }
+  .keybtn { min-width: 110px; padding: 5px 10px; background: var(--bg); color: var(--text); border: 1px solid var(--line); font-variant-numeric: tabular-nums; }
+  .keybtn.rec { border-color: var(--accent); color: var(--accent); }
+  #keyMsg:empty { display: none; }
+  #keyMsg.bad { color: var(--warn); }
+  .pill.pause { background: rgba(255,210,63,.15); color: var(--accent); }
   .hint { color: var(--dim); font-size: 11px; text-align: center; }
   kbd { font: inherit; background: var(--line); border-radius: 4px; padding: 0 4px; color: var(--text); }
 </style>
@@ -121,6 +127,10 @@
     <label class="row"><span id="speedLabel">Speed</span> <input type="range" id="speed" min="1" max="10" step="1"><output id="speedOut"></output></label>
     <label class="row" id="tapRow">Tap sensitivity <input type="range" id="tap" min="1" max="10" step="1"><output id="tapOut"></output></label>
     <label class="check"><input type="checkbox" id="ontop"> Keep this window on top</label>
+    <label class="check"><input type="checkbox" id="pauseMouse"> Pause while I use the real mouse</label>
+    <div class="keyrow">On / off <button class="keybtn" data-key="toggle"></button></div>
+    <div class="keyrow">Emergency stop <button class="keybtn" data-key="stop"></button></div>
+    <div class="small" id="keyMsg"></div>
   </div>
 
   <div class="card calib" id="calib">
@@ -129,7 +139,7 @@
   </div>
 
   <div class="btns main"><button id="toggle">Turn off</button><button id="calibrate" class="ghost">Calibrate &amp; test</button></div>
-  <div class="hint">Move your hand to move · <span id="hintClick">Tap your pointer finger to click</span><br>Twice quickly = double-click · Hold = drag · <kbd>⌃⌥A</kbd> on/off</div>
+  <div class="hint">Move your hand to move · <span id="hintClick">Tap your pointer finger to click</span><br>Twice quickly = double-click · Hold = drag<br><kbd id="hintStop"></kbd> emergency stop · <kbd id="hintToggle"></kbd> on/off</div>
 
   <script src="gesture.js"></script>
   <script type="module" src="app.js"></script>
